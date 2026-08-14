@@ -35,6 +35,7 @@ def _main_menu() -> InlineKeyboardMarkup:
             InlineKeyboardButton(text="📖 Vocab Quiz", callback_data="action:vocab"),
         ],
         [
+            InlineKeyboardButton(text="✍️ Review Writing", callback_data="action:review"),
             InlineKeyboardButton(text="💬 Coach me", callback_data="action:coach"),
         ],
     ])
@@ -361,6 +362,103 @@ async def cb_vocab_didnt(callback: CallbackQuery) -> None:
 
 
 # ──────────────────────────────────────────────────────────────────────────────
+# Writing review
+# ──────────────────────────────────────────────────────────────────────────────
+
+# Track users who are in "review mode" (waiting for text to review)
+_review_mode: set[int] = set()
+
+
+@router.message(Command("review"))
+async def cmd_review(message: Message) -> None:
+    """Start writing review mode or review inline text."""
+    # Check if text was provided with the command (e.g., /review <text>)
+    text = message.text or ""
+    # Strip the /review command itself
+    body = text.split(None, 1)[1] if len(text.split(None, 1)) > 1 else ""
+
+    if body.strip():
+        # Text provided inline — review it directly
+        await _do_writing_review(message, body.strip())
+    else:
+        # No text — enter review mode
+        _review_mode.add(message.chat.id)
+        await message.answer(
+            "✍️ Paste the text you want reviewed (email, status report, Slack message).\n\n"
+            "I'll check register, grammar, structure, conciseness, and commercial safety.\n\n"
+            "Send /cancel to exit review mode.",
+            parse_mode=None,
+        )
+
+
+@router.callback_query(F.data == "action:review")
+async def cb_review(callback: CallbackQuery) -> None:
+    """Enter review mode from menu button."""
+    _review_mode.add(callback.message.chat.id)
+    await callback.message.edit_text(
+        "✍️ Paste the text you want reviewed (email, status report, Slack message).\n\n"
+        "I'll check register, grammar, structure, conciseness, and commercial safety.\n\n"
+        "Send /cancel to exit review mode.",
+    )
+    await callback.answer()
+
+
+@router.message(Command("cancel"))
+async def cmd_cancel(message: Message) -> None:
+    """Exit review mode."""
+    if message.chat.id in _review_mode:
+        _review_mode.discard(message.chat.id)
+        await message.answer(
+            "Review mode cancelled.",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="🏠 Menu", callback_data="action:menu")]
+            ]),
+            parse_mode=None,
+        )
+    else:
+        await message.answer("Nothing to cancel.", parse_mode=None)
+
+
+async def _do_writing_review(message: Message, text: str) -> None:
+    """Run writing review on the provided text."""
+    from app.agent.personas import WRITING_REVIEWER
+
+    await message.answer("✍️ Reviewing your text...", parse_mode=None)
+
+    # Build the review prompt
+    review_prompt = (
+        f"{WRITING_REVIEWER}\n\n"
+        f"TEXT TO REVIEW:\n"
+        f"---\n"
+        f"{text}\n"
+        f"---\n\n"
+        f"Review this text following your instructions. Be direct and specific."
+    )
+
+    try:
+        result = await agent.run(review_prompt)
+        review_text = str(result.output)
+    except Exception as e:
+        log.exception("writing review failed")
+        review_text = f"(Review unavailable — LLM error: {type(e).__name__})"
+
+    # Auto-log a writing session
+    async with SessionFactory() as db:
+        await repo.create_session(
+            db, session_date=date.today(), kind="writing", minutes=5,
+            note="Writing review via bot",
+        )
+        await db.commit()
+
+    # Remove review mode
+    _review_mode.discard(message.chat.id)
+
+    # Reply
+    reply = f"✍️ Writing Review\n\n{review_text}\n\n📝 Writing session logged."
+    await _send(message, reply)
+
+
+# ──────────────────────────────────────────────────────────────────────────────
 # Free text (still works — falls through to agent)
 # ──────────────────────────────────────────────────────────────────────────────
 
@@ -567,8 +665,13 @@ async def handle_voice(message: Message) -> None:
 
 @router.message()
 async def handle_text(message: Message) -> None:
-    """Free-text messages route through the agent."""
+    """Free-text messages route through the agent, or writing review if in review mode."""
     if not message.text:
+        return
+
+    # If in review mode, treat text as writing to review
+    if message.chat.id in _review_mode:
+        await _do_writing_review(message, message.text)
         return
 
     log.info("user: %s", message.text[:80])
