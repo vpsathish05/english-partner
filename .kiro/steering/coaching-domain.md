@@ -1,6 +1,8 @@
 # Coaching domain rules
 
-**These are the agent's guardrails.** They must be encoded in `app/agent/personas.py` system prompts, not merely documented here. Every item below was verified against a primary source during review of an earlier plan that got it wrong. If the agent teaches any of the left-hand column, the app is actively harming the user.
+**These are the agent's guardrails.** They are encoded in `app/agent/personas.py` system prompts (GUARDRAILS block shared across all 4 personas: Coach, Client, Assessor, Writing Reviewer). Every item below was verified against a primary source during review of an earlier plan that got it wrong. If the agent teaches any of the left-hand column, the app is actively harming the user.
+
+**Implementation status:** All guardrails are live in the GUARDRAILS constant. The Client persona implements all 4 deliberate traps via the drill system (turn-timed in `handlers.py`). The vocabulary list is seeded (50 terms in DB via `scripts/seed_vocab.py`).
 
 ## Corrections the agent must never regress on
 
