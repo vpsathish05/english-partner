@@ -1,6 +1,8 @@
 """All database queries. Nothing above this layer writes SQL.
 
 Phase 1: create_session, get_progress, add_evidence, get_gates, update_gate.
+Phase 2C: get_due_vocab, record_review, add_vocab_term, mark_used_for_real,
+           get_vocab_term_by_name.
 Phase 3: get_speech_metrics, get_rubric_scores, get_evidence_list,
          get_vocab_stats, get_tutor_calibration_age, get_overview_stats.
 """
@@ -110,6 +112,129 @@ async def update_gate(
     stmt = update(Gate).where(Gate.key == key).values(done=done, note=note)
     await db.execute(stmt)
 
+
+
+# ---------------------------------------------------------------------------
+# Phase 2C — Vocabulary & spaced repetition
+# ---------------------------------------------------------------------------
+
+# Spaced repetition schedule: review after 1, 3, 7, 21 days
+_SR_INTERVALS = [1, 3, 7, 21]
+
+
+async def get_due_vocab(db: AsyncSession, limit: int = 5) -> list[Vocab]:
+    """Return vocab terms due for review.
+
+    A term is due if:
+    - It has fewer reviews than len(_SR_INTERVALS) (4), AND
+    - The next review date (added_on + interval[review_count]) <= today.
+
+    Returns oldest-due first, capped at `limit`.
+    """
+    today = date.today()
+
+    # Subquery: count reviews per vocab
+    review_counts = (
+        select(
+            VocabReview.vocab_id,
+            func.count().label("cnt"),
+        )
+        .group_by(VocabReview.vocab_id)
+        .subquery()
+    )
+
+    # All vocab with their review count (0 if never reviewed)
+    # Use add_columns to carry the count alongside the Vocab object
+    stmt = (
+        select(Vocab, func.coalesce(review_counts.c.cnt, 0).label("review_count"))
+        .outerjoin(review_counts, Vocab.id == review_counts.c.vocab_id)
+        .where(
+            (review_counts.c.cnt < len(_SR_INTERVALS))
+            | (review_counts.c.cnt.is_(None))
+        )
+        .order_by(Vocab.added_on)
+        .limit(limit * 3)  # Fetch extra to filter by due date in Python
+    )
+    result = await db.execute(stmt)
+    candidates = result.all()  # List of (Vocab, review_count) tuples
+
+    # Filter: check if next interval has passed
+    due = []
+    for row in candidates:
+        v = row[0]
+        review_count = row[1]
+        if review_count >= len(_SR_INTERVALS):
+            continue  # Fully reviewed
+        interval = _SR_INTERVALS[review_count]
+        next_due = v.added_on + timedelta(days=interval)
+        if next_due <= today:
+            due.append(v)
+            if len(due) >= limit:
+                break
+    return due
+
+
+async def record_review(db: AsyncSession, *, vocab_id: int) -> int:
+    """Record a review for a vocab term. Returns the new review id."""
+    row = VocabReview(vocab_id=vocab_id, reviewed_on=date.today())
+    db.add(row)
+    await db.flush()
+    return row.id
+
+
+async def add_vocab_term(
+    db: AsyncSession, *, term: str, meaning: str
+) -> int | None:
+    """Add a new vocab term. Returns id, or None if term already exists."""
+    existing = await db.execute(
+        select(Vocab).where(func.lower(Vocab.term) == term.lower())
+    )
+    if existing.scalar_one_or_none():
+        return None
+    row = Vocab(term=term, meaning=meaning, added_on=date.today(), used_for_real=False)
+    db.add(row)
+    await db.flush()
+    return row.id
+
+
+async def mark_used_for_real(db: AsyncSession, *, vocab_id: int) -> None:
+    """Mark a vocab term as used with a real person."""
+    await db.execute(
+        update(Vocab).where(Vocab.id == vocab_id).values(used_for_real=True)
+    )
+
+
+async def get_vocab_term_by_name(db: AsyncSession, term: str) -> Vocab | None:
+    """Look up a vocab term by name (case-insensitive)."""
+    result = await db.execute(
+        select(Vocab).where(func.lower(Vocab.term) == term.lower())
+    )
+    return result.scalar_one_or_none()
+
+
+async def get_all_vocab_terms(db: AsyncSession) -> list[str]:
+    """Return all vocab term strings (for transcript matching)."""
+    result = await db.execute(select(Vocab.term))
+    return [row[0] for row in result.all()]
+
+
+async def mark_vocab_used_by_names(db: AsyncSession, terms: list[str]) -> int:
+    """Mark multiple vocab terms as used_for_real by name. Returns count updated."""
+    if not terms:
+        return 0
+    count = 0
+    for term in terms:
+        result = await db.execute(
+            select(Vocab).where(
+                func.lower(Vocab.term) == term.lower(),
+                Vocab.used_for_real.is_(False),
+            )
+        )
+        vocab = result.scalar_one_or_none()
+        if vocab:
+            vocab.used_for_real = True
+            count += 1
+    return count
 
 
 # ---------------------------------------------------------------------------

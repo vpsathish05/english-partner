@@ -125,6 +125,42 @@ async def _send_evening_check() -> None:
         log.exception("failed to send evening check")
 
 
+async def _send_vocab_quiz() -> None:
+    """Send due vocab terms as a daily quiz at 8:00 AM."""
+    from app.db.engine import SessionFactory
+    from app.db import repo
+
+    settings = get_settings()
+
+    async with SessionFactory() as db:
+        due = await repo.get_due_vocab(db, limit=3)
+
+    if not due:
+        return  # Nothing due — skip silently
+
+    from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+
+    text = f"📖 Daily Vocab — {len(due)} term{'s' if len(due) != 1 else ''} due for review\n\nTap to test yourself:"
+
+    keyboard = []
+    for v in due:
+        keyboard.append([
+            InlineKeyboardButton(text=f"❓ {v.term}", callback_data=f"vq:show:{v.id}")
+        ])
+    keyboard.append([InlineKeyboardButton(text="🏠 Menu", callback_data="action:menu")])
+
+    try:
+        await _bot.send_message(
+            chat_id=settings.telegram_allowed_chat_id,
+            text=text,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=keyboard),
+            parse_mode=None,
+        )
+        log.info("vocab quiz sent: %d terms", len(due))
+    except Exception:
+        log.exception("failed to send vocab quiz")
+
+
 _scheduler = AsyncIOScheduler(timezone="Asia/Kolkata")
 
 # Morning reminder at 7:00 AM IST
@@ -143,11 +179,19 @@ _scheduler.add_job(
     replace_existing=True,
 )
 
+# Vocab quiz at 8:00 AM IST (after morning prompt, before work)
+_scheduler.add_job(
+    _send_vocab_quiz,
+    CronTrigger(hour=8, minute=0, timezone="Asia/Kolkata"),
+    id="daily_vocab",
+    replace_existing=True,
+)
+
 
 async def start_polling() -> None:
     """Start long polling + scheduler. Called from FastAPI lifespan."""
     _scheduler.start()
-    log.info("scheduler started (morning 7:00, evening 21:30 IST)")
+    log.info("scheduler started (morning 7:00, vocab 8:00, evening 21:30 IST)")
     log.info("telegram bot starting long-poll...")
     try:
         await _dp.start_polling(_bot, handle_signals=False)

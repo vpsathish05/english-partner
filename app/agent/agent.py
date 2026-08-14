@@ -10,7 +10,7 @@ from pydantic_ai import Agent
 from pydantic_ai.models.ollama import OllamaModel
 
 from app.agent.personas import COACH
-from app.agent.tools import get_progress, log_evidence, log_session
+from app.agent.tools import add_vocab, get_progress, log_evidence, log_session
 from app.config import get_settings
 
 
@@ -33,6 +33,7 @@ def build_agent() -> Agent:
     agent.tool(log_session)
     agent.tool(get_progress)
     agent.tool(log_evidence)
+    agent.tool(add_vocab)
 
     return agent
 

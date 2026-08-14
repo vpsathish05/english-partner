@@ -77,3 +77,20 @@ async def log_evidence(
         eid = await repo.add_evidence(db, evidence_date=d, kind=kind, description=description.strip())
         await db.commit()
     return f"Evidence #{eid} logged: {kind} on {d}."
+
+
+
+async def add_vocab(
+    ctx: RunContext,
+    term: str,
+    meaning: str,
+) -> str:
+    """Add a vocabulary term for spaced repetition. term: the word/phrase. meaning: definition."""
+    if not term.strip() or not meaning.strip():
+        return "Error: both term and meaning are required."
+    async with SessionFactory() as db:
+        vid = await repo.add_vocab_term(db, term=term.strip(), meaning=meaning.strip())
+        await db.commit()
+    if vid is None:
+        return f"Term '{term}' already exists in the vocabulary bank."
+    return f"Vocab #{vid} added: '{term}'. It will appear in spaced repetition quizzes."

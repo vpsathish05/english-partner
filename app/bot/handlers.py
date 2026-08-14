@@ -32,6 +32,9 @@ def _main_menu() -> InlineKeyboardMarkup:
         ],
         [
             InlineKeyboardButton(text="📋 Log Evidence", callback_data="menu:evidence"),
+            InlineKeyboardButton(text="📖 Vocab Quiz", callback_data="action:vocab"),
+        ],
+        [
             InlineKeyboardButton(text="💬 Coach me", callback_data="action:coach"),
         ],
     ])
@@ -181,6 +184,176 @@ async def cb_prompt(callback: CallbackQuery) -> None:
         text,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="🔄 Different prompt", callback_data="action:prompt")],
+            [InlineKeyboardButton(text="🏠 Menu", callback_data="action:menu")],
+        ]),
+    )
+    await callback.answer()
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Vocabulary quiz
+# ──────────────────────────────────────────────────────────────────────────────
+
+@router.message(Command("vocab"))
+async def cmd_vocab(message: Message) -> None:
+    """Show due vocab terms for review."""
+    async with SessionFactory() as db:
+        due = await repo.get_due_vocab(db, limit=3)
+
+    if not due:
+        await message.answer(
+            "✓ No vocab due for review right now. Nice work!",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="🏠 Menu", callback_data="action:menu")]
+            ]),
+            parse_mode=None,
+        )
+        return
+
+    text = f"📖 *Vocab Quiz* — {len(due)} term{'s' if len(due) != 1 else ''} due\n\n"
+    text += "Tap a term to test yourself:"
+
+    keyboard = []
+    for v in due:
+        keyboard.append([
+            InlineKeyboardButton(text=f"❓ {v.term}", callback_data=f"vq:show:{v.id}")
+        ])
+    keyboard.append([InlineKeyboardButton(text="🏠 Menu", callback_data="action:menu")])
+
+    await message.answer(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=keyboard))
+
+
+@router.callback_query(F.data == "action:vocab")
+async def cb_vocab(callback: CallbackQuery) -> None:
+    """Vocab quiz from menu button."""
+    async with SessionFactory() as db:
+        due = await repo.get_due_vocab(db, limit=3)
+
+    if not due:
+        await callback.message.edit_text(
+            "✓ No vocab due for review right now. Nice work!",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="🏠 Menu", callback_data="action:menu")]
+            ]),
+        )
+        await callback.answer()
+        return
+
+    text = f"📖 Vocab Quiz — {len(due)} term{'s' if len(due) != 1 else ''} due\n\n"
+    text += "Tap a term to test yourself:"
+
+    keyboard = []
+    for v in due:
+        keyboard.append([
+            InlineKeyboardButton(text=f"❓ {v.term}", callback_data=f"vq:show:{v.id}")
+        ])
+    keyboard.append([InlineKeyboardButton(text="🏠 Menu", callback_data="action:menu")])
+
+    await callback.message.edit_text(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=keyboard))
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("vq:show:"))
+async def cb_vocab_show(callback: CallbackQuery) -> None:
+    """Show the term — user tries to recall the meaning, then taps to reveal."""
+    vocab_id = int(callback.data.split(":")[2])
+
+    async with SessionFactory() as db:
+        from app.db.models import Vocab
+        from sqlalchemy import select
+        result = await db.execute(select(Vocab).where(Vocab.id == vocab_id))
+        vocab = result.scalar_one_or_none()
+
+    if not vocab:
+        await callback.answer("Term not found", show_alert=True)
+        return
+
+    text = (
+        f"📖 *{vocab.term}*\n\n"
+        f"What does this mean? Think first, then tap below to check."
+    )
+
+    await callback.message.edit_text(
+        text,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="👁️ Show meaning", callback_data=f"vq:reveal:{vocab_id}")],
+            [InlineKeyboardButton(text="⬅️ Back to quiz", callback_data="action:vocab")],
+        ]),
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("vq:reveal:"))
+async def cb_vocab_reveal(callback: CallbackQuery) -> None:
+    """Reveal the meaning. User rates: knew it or didn't."""
+    vocab_id = int(callback.data.split(":")[2])
+
+    async with SessionFactory() as db:
+        from app.db.models import Vocab
+        from sqlalchemy import select
+        result = await db.execute(select(Vocab).where(Vocab.id == vocab_id))
+        vocab = result.scalar_one_or_none()
+
+    if not vocab:
+        await callback.answer("Term not found", show_alert=True)
+        return
+
+    text = (
+        f"📖 *{vocab.term}*\n\n"
+        f"{vocab.meaning}\n\n"
+        f"Did you know it?"
+    )
+
+    await callback.message.edit_text(
+        text,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [
+                InlineKeyboardButton(text="✅ Knew it", callback_data=f"vq:knew:{vocab_id}"),
+                InlineKeyboardButton(text="❌ Didn't know", callback_data=f"vq:didnt:{vocab_id}"),
+            ],
+            [InlineKeyboardButton(text="⬅️ Back to quiz", callback_data="action:vocab")],
+        ]),
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("vq:knew:"))
+async def cb_vocab_knew(callback: CallbackQuery) -> None:
+    """User knew the term — record a successful review."""
+    vocab_id = int(callback.data.split(":")[2])
+
+    async with SessionFactory() as db:
+        await repo.record_review(db, vocab_id=vocab_id)
+        await db.commit()
+
+    await callback.message.edit_text(
+        "✅ Nice! Recorded. Keep using it with real people to lock it in.",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="📖 Next term", callback_data="action:vocab")],
+            [InlineKeyboardButton(text="🏠 Menu", callback_data="action:menu")],
+        ]),
+    )
+    await callback.answer("✅ Logged!")
+
+
+@router.callback_query(F.data.startswith("vq:didnt:"))
+async def cb_vocab_didnt(callback: CallbackQuery) -> None:
+    """User didn't know — don't record review (term stays due)."""
+    vocab_id = int(callback.data.split(":")[2])
+
+    # Fetch the term to show the meaning again as reinforcement
+    async with SessionFactory() as db:
+        from app.db.models import Vocab
+        from sqlalchemy import select
+        result = await db.execute(select(Vocab).where(Vocab.id == vocab_id))
+        vocab = result.scalar_one_or_none()
+
+    meaning_hint = f"\n\nRemember: {vocab.meaning}" if vocab else ""
+
+    await callback.message.edit_text(
+        f"No worries — it'll come back soon.{meaning_hint}",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="📖 Next term", callback_data="action:vocab")],
             [InlineKeyboardButton(text="🏠 Menu", callback_data="action:menu")],
         ]),
     )
@@ -358,8 +531,24 @@ async def handle_voice(message: Message) -> None:
                 db.add(assess_row)
                 await db.commit()
 
+        # Check for vocab terms used in transcript
+        vocab_notice = ""
+        try:
+            async with SessionFactory() as db:
+                all_terms = await repo.get_all_vocab_terms(db)
+                # Case-insensitive match of known terms in transcript
+                transcript_lower = result.text.lower()
+                used_terms = [t for t in all_terms if t.lower() in transcript_lower]
+                if used_terms:
+                    count = await repo.mark_vocab_used_by_names(db, used_terms)
+                    await db.commit()
+                    if count > 0:
+                        vocab_notice = f"\n\n📖 Vocab spotted in speech: {', '.join(used_terms[:5])} — marked as used for real!"
+        except Exception:
+            log.debug("vocab detection skipped", exc_info=True)
+
         # Final reply
-        reply = f"✓ {metrics_text}\n\n{assessment_text}\n\n📝 Session + assessment saved."
+        reply = f"✓ {metrics_text}\n\n{assessment_text}{vocab_notice}\n\n📝 Session + assessment saved."
         await _send(message, reply)
 
     except Exception as e:
