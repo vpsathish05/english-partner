@@ -43,7 +43,7 @@ async def lifespan(app: FastAPI):
 
 def create_app() -> FastAPI:
     app = FastAPI(
-        title="Kaval",
+        title="English Partner",
         description="Client-facing readiness coach",
         lifespan=lifespan,
         # No public docs: this is a personal local app.

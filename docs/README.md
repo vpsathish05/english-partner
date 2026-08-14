@@ -1,4 +1,4 @@
-# Kaval — documentation
+# English Partner — documentation
 
 A Telegram AI coaching agent that trains one person toward credible client-facing consulting work, with a local analytics dashboard. Runs on a single machine, on demand, with a local LLM.
 
