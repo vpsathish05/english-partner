@@ -3,16 +3,85 @@
 
 {% block content %}
 <h2>Drills</h2>
+<p style="font-size:0.85rem;color:var(--text-muted);margin-bottom:24px;">
+    Multi-turn adversarial role-play against a Client persona.
+    Four deliberate traps timed off turn index. The drill should feel uncomfortable.
+</p>
 
+{% if not drills %}
 <div class="empty">
-    <p style="font-size:1.25rem;margin-bottom:8px;">Coming in Phase 4</p>
-    <p>Multi-turn adversarial role-play against a Client persona.</p>
-    <p style="margin-top:16px;font-size:0.8rem;color:var(--text-muted);">
-        Sceptical CIO, angry stakeholder, silent client — four deliberate traps
-        timed off turn index. Weakest dimension auto-targets the next drill.
-    </p>
-    <p style="margin-top:12px;font-size:0.8rem;color:var(--text-muted);">
-        Done when: the drill feels uncomfortable. If pleasant, the persona is too soft.
-    </p>
+    <p>No completed drills yet.</p>
+    <p>Send /drill to the bot to start one. It will target your weakest rubric dimension.</p>
 </div>
+{% else %}
+
+{# --- Summary stats --- #}
+<div class="grid">
+    <div class="stat">
+        <div class="stat-label">Total Drills</div>
+        <div class="stat-value blue">{{ drills | length }}</div>
+    </div>
+    <div class="stat">
+        <div class="stat-label">Total Traps Sprung</div>
+        <div class="stat-value amber">{{ drills | sum(attribute='traps_count') }}</div>
+        <div class="stat-detail">of {{ drills | length * 4 }} possible</div>
+    </div>
+    <div class="stat">
+        <div class="stat-label">Avg Turns</div>
+        <div class="stat-value blue">{{ (drills | sum(attribute='turns') / drills | length) | round(0) | int }}</div>
+    </div>
+</div>
+
+{# --- Drill history table --- #}
+<div class="card">
+    <h3>Drill History</h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Date</th>
+                <th>Target Dim</th>
+                <th>Turns</th>
+                <th>Traps</th>
+                <th>Verdict</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for drill in drills %}
+            <tr>
+                <td>{{ drill.date }}</td>
+                <td>
+                    {% if drill.weak_dim_targeted %}
+                    <span style="text-transform:capitalize;">{{ drill.weak_dim_targeted }}</span>
+                    {% else %}General{% endif %}
+                </td>
+                <td>{{ drill.turns }}</td>
+                <td>
+                    <span class="badge {% if drill.traps_count >= 3 %}badge-amber{% else %}badge-blue{% endif %}">
+                        {{ drill.traps_count }}/4
+                    </span>
+                </td>
+                <td style="max-width:400px;font-size:0.8rem;color:var(--text-muted);">
+                    {{ drill.verdict[:150] }}{% if drill.verdict | length > 150 %}...{% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+{# --- Traps detail for latest drill --- #}
+{% set latest = drills[0] %}
+{% if latest.traps_sprung %}
+<div class="card">
+    <h3>Latest Drill — Traps Detail</h3>
+    {% for trap_name, trap_result in latest.traps_sprung.items() %}
+    <div style="padding:8px 0;border-bottom:1px solid var(--border);">
+        <span style="font-weight:500;text-transform:capitalize;">{{ trap_name | replace('_', ' ') }}</span>
+        <p style="font-size:0.8rem;color:var(--text-muted);margin-top:4px;">{{ trap_result }}</p>
+    </div>
+    {% endfor %}
+</div>
+{% endif %}
+
+{% endif %}
 {% endblock %}

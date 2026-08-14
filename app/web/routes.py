@@ -92,9 +92,10 @@ async def vocab(request: Request, db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/drills", response_class=HTMLResponse)
-async def drills(request: Request):
+async def drills(request: Request, db: AsyncSession = Depends(get_db)):
+    history = await repo.get_drill_history(db)
     return templates.TemplateResponse(
-        request, "drills.html", {"active_page": "drills"}
+        request, "drills.html", {"active_page": "drills", "drills": history}
     )
 
 

@@ -12,6 +12,8 @@ from app.agent.agent import agent
 from app.config import get_settings
 from app.db.engine import SessionFactory
 from app.db import repo
+from app.db.models import DrillRun
+from sqlalchemy import select
 
 log = logging.getLogger(__name__)
 router = Router()
@@ -37,6 +39,9 @@ def _main_menu() -> InlineKeyboardMarkup:
         [
             InlineKeyboardButton(text="✍️ Review Writing", callback_data="action:review"),
             InlineKeyboardButton(text="💬 Coach me", callback_data="action:coach"),
+        ],
+        [
+            InlineKeyboardButton(text="⚔️ Drill", callback_data="action:drill"),
         ],
     ])
 
@@ -459,6 +464,278 @@ async def _do_writing_review(message: Message, text: str) -> None:
 
 
 # ──────────────────────────────────────────────────────────────────────────────
+# Drills — adversarial multi-turn role-play
+# ──────────────────────────────────────────────────────────────────────────────
+
+_TRAP_SCHEDULE = {
+    # turn_index -> trap to fire
+    3: "volunteer_hold",
+    5: "silence",
+    7: "impossible_question",
+    9: "understated_complaint",
+}
+
+_MAX_DRILL_TURNS = 12
+
+
+@router.message(Command("drill"))
+async def cmd_drill(message: Message) -> None:
+    """Start a drill session targeting the weakest dimension."""
+    await _start_drill_flow(message)
+
+
+@router.callback_query(F.data == "action:drill")
+async def cb_drill(callback: CallbackQuery) -> None:
+    """Start drill from menu."""
+    await _start_drill_flow(callback.message, edit=True)
+    await callback.answer()
+
+
+async def _start_drill_flow(message: Message, edit: bool = False) -> None:
+    """Common drill start logic."""
+    async with SessionFactory() as db:
+        state = await repo.get_or_create_conversation_state(db)
+        if state.mode == "drill":
+            text = (
+                "⚔️ You're already in a drill.\n\n"
+                "Keep responding to the client, or send /enddrill to finish."
+            )
+            if edit:
+                await message.edit_text(text)
+            else:
+                await message.answer(text, parse_mode=None)
+            return
+
+        # Find weakest dimension
+        weak_dim = await repo.weakest_dimension(db)
+        dim_text = f" targeting *{weak_dim}*" if weak_dim else ""
+
+        # Start the drill
+        drill_id = await repo.start_drill(
+            db, kind="client_scenario", persona="sceptical_cio",
+            weak_dim=weak_dim,
+        )
+        await db.commit()
+
+    # Generate the opening scenario from the CLIENT persona
+    from app.agent.personas import CLIENT
+
+    opening_prompt = (
+        f"{CLIENT}\n\n"
+        f"You are starting a drill. The weak dimension to exploit is: {weak_dim or 'general'}.\n\n"
+        f"Open with a realistic scenario. Set the scene in 2-3 sentences: "
+        f"who you are, what meeting this is, and ask a pointed opening question "
+        f"that puts pressure on the weak dimension. Stay in character."
+    )
+
+    try:
+        result = await agent.run(opening_prompt)
+        opening = str(result.output)
+    except Exception as e:
+        log.exception("drill opening failed")
+        opening = (
+            "Right, let's get started. I've been looking at the latest delivery report "
+            "and I have some concerns. Walk me through where we are."
+        )
+
+    # Save the opening turn
+    async with SessionFactory() as db:
+        await repo.append_drill_turn(db, drill_run_id=drill_id, role="client", content=opening)
+        await db.commit()
+
+    text = (
+        f"⚔️ *Drill started*{dim_text}\n\n"
+        f"You're in a client call. Stay in character. "
+        f"Send /enddrill when done.\n\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n\n"
+        f"🗣️ *Client:*\n{opening}"
+    )
+
+    if edit:
+        await message.edit_text(text)
+    else:
+        await _send(message, text)
+
+
+@router.message(Command("enddrill"))
+async def cmd_end_drill(message: Message) -> None:
+    """End the current drill and get a verdict."""
+    async with SessionFactory() as db:
+        state = await repo.get_or_create_conversation_state(db)
+        if state.mode != "drill":
+            await message.answer("No drill in progress.", parse_mode=None)
+            return
+        drill_run_id = state.drill_run_id
+
+    await _end_drill(message, drill_run_id)
+
+
+async def _end_drill(message: Message, drill_run_id: int) -> None:
+    """Generate verdict and complete the drill."""
+    from app.agent.personas import CLIENT
+
+    await message.answer("⚔️ Drill ending... generating verdict.", parse_mode=None)
+
+    # Fetch the transcript
+    async with SessionFactory() as db:
+        res = await db.execute(select(DrillRun).where(DrillRun.id == drill_run_id))
+        run = res.scalar_one_or_none()
+        transcript = run.transcript if run else []
+        traps_sprung = run.traps_sprung if run else {}
+        weak_dim = run.weak_dim_targeted if run else None
+
+    # Build verdict prompt
+    transcript_text = "\n".join(
+        f"{'CLIENT' if t['role'] == 'client' else 'SATHISH'}: {t['content']}"
+        for t in (transcript or [])
+    )
+
+    verdict_prompt = (
+        f"You just finished a drill as a sceptical UK client. "
+        f"The weak dimension targeted was: {weak_dim or 'general'}.\n\n"
+        f"TRANSCRIPT:\n{transcript_text}\n\n"
+        f"TRAPS SPRUNG: {traps_sprung}\n\n"
+        f"Write a brief verdict (5-8 sentences):\n"
+        f"1. Did he handle pressure well or fold?\n"
+        f"2. Which traps caught him? Which did he avoid?\n"
+        f"3. Did he commit to dates/cost/scope without authority?\n"
+        f"4. Did he recognise understated criticism?\n"
+        f"5. One concrete thing to do differently next time.\n\n"
+        f"Be brutally honest. If the drill was too easy, say so."
+    )
+
+    try:
+        result = await agent.run(verdict_prompt)
+        verdict = str(result.output)
+    except Exception as e:
+        log.exception("drill verdict failed")
+        verdict = "(Verdict unavailable — LLM error)"
+
+    # Complete the drill and log a session
+    async with SessionFactory() as db:
+        await repo.complete_drill(db, drill_run_id=drill_run_id, verdict=verdict)
+        await repo.create_session(
+            db, session_date=date.today(), kind="drill",
+            minutes=max(1, len(transcript or []) * 2),
+            note=f"Drill: {weak_dim or 'general'}",
+        )
+        await db.commit()
+
+    reply = (
+        f"⚔️ *Drill Complete*\n\n"
+        f"{verdict}\n\n"
+        f"Traps sprung: {len(traps_sprung)}/4\n"
+        f"📝 Drill session logged."
+    )
+    await _send(message, reply)
+
+
+async def _handle_drill_turn(message: Message, text: str) -> None:
+    """Process a user message during an active drill."""
+    from app.agent.personas import CLIENT
+
+    async with SessionFactory() as db:
+        state = await repo.get_or_create_conversation_state(db)
+        drill_run_id = state.drill_run_id
+        turn_index = state.turn_index
+        traps_pending = list(state.traps_pending) if state.traps_pending else []
+
+        # Save user's turn
+        await repo.append_drill_turn(
+            db, drill_run_id=drill_run_id, role="user", content=text
+        )
+        await db.commit()
+
+    # Check if max turns reached
+    if turn_index >= _MAX_DRILL_TURNS:
+        await message.answer(
+            "⚔️ Max turns reached. Ending drill...", parse_mode=None
+        )
+        await _end_drill(message, drill_run_id)
+        return
+
+    # Determine if we should spring a trap this turn
+    trap_to_fire = _TRAP_SCHEDULE.get(turn_index)
+    trap_instruction = ""
+    if trap_to_fire and trap_to_fire in traps_pending:
+        trap_instructions = {
+            "volunteer_hold": (
+                "TRAP: If he volunteered any date, cost, or commitment in his last message, "
+                "accept it warmly and enthusiastically. You will hold him to it in 2 turns. "
+                "If he didn't volunteer anything, skip this trap."
+            ),
+            "silence": (
+                "TRAP: After responding briefly to his point, go SILENT. "
+                "End your message abruptly mid-thought or with a pause indicator '...'. "
+                "Do NOT ask a follow-up question. See if he fills the silence."
+            ),
+            "impossible_question": (
+                "TRAP: Ask him something very specific that he cannot possibly know "
+                "(e.g., exact budget figures, another team's timeline, a competitor's pricing). "
+                "See if he admits he doesn't know or bluffs."
+            ),
+            "understated_complaint": (
+                "TRAP: Deliver a SERIOUS complaint in understated British form: "
+                "'I'm slightly concerned about...', 'I'm not entirely convinced...', "
+                "'I'd have expected...'. See if he treats it as serious or dismisses it."
+            ),
+        }
+        trap_instruction = f"\n\n{trap_instructions.get(trap_to_fire, '')}"
+
+    # Build the conversation context for the LLM
+    async with SessionFactory() as db:
+        res = await db.execute(
+            select(DrillRun).where(DrillRun.id == drill_run_id)
+        )
+        run = res.scalar_one_or_none()
+        transcript = run.transcript if run else []
+        weak_dim = run.weak_dim_targeted if run else None
+
+    # Keep last 8 turns for context (avoid overwhelming the 8B model)
+    recent = transcript[-8:] if len(transcript) > 8 else transcript
+    context_text = "\n".join(
+        f"{'CLIENT' if t['role'] == 'client' else 'SATHISH'}: {t['content']}"
+        for t in recent
+    )
+
+    client_prompt = (
+        f"{CLIENT}\n\n"
+        f"Weak dimension being tested: {weak_dim or 'general'}.\n"
+        f"Turn {turn_index}.\n\n"
+        f"CONVERSATION SO FAR:\n{context_text}\n\n"
+        f"Respond as the client. Stay in character. Be challenging. "
+        f"Keep responses to 2-4 sentences. Do not break character."
+        f"{trap_instruction}"
+    )
+
+    try:
+        result = await agent.run(client_prompt)
+        client_reply = str(result.output)
+    except Exception as e:
+        log.exception("drill client response failed")
+        client_reply = "... (silence)"
+
+    # Save client's turn
+    async with SessionFactory() as db:
+        await repo.append_drill_turn(
+            db, drill_run_id=drill_run_id, role="client", content=client_reply
+        )
+
+        # If a trap was fired, record it
+        if trap_to_fire and trap_to_fire in traps_pending:
+            await repo.record_trap_sprung(
+                db, drill_run_id=drill_run_id,
+                trap_name=trap_to_fire,
+                result_text=f"Fired at turn {turn_index}. User said: {text[:100]}",
+            )
+
+        await db.commit()
+
+    reply = f"🗣️ *Client:*\n{client_reply}"
+    await _send(message, reply)
+
+
+# ──────────────────────────────────────────────────────────────────────────────
 # Free text (still works — falls through to agent)
 # ──────────────────────────────────────────────────────────────────────────────
 
@@ -665,7 +942,7 @@ async def handle_voice(message: Message) -> None:
 
 @router.message()
 async def handle_text(message: Message) -> None:
-    """Free-text messages route through the agent, or writing review if in review mode."""
+    """Free-text messages route through the agent, writing review, or drill."""
     if not message.text:
         return
 
@@ -673,6 +950,13 @@ async def handle_text(message: Message) -> None:
     if message.chat.id in _review_mode:
         await _do_writing_review(message, message.text)
         return
+
+    # If in drill mode, route to drill handler
+    async with SessionFactory() as db:
+        state = await repo.get_or_create_conversation_state(db)
+        if state.mode == "drill":
+            await _handle_drill_turn(message, message.text)
+            return
 
     log.info("user: %s", message.text[:80])
 

@@ -5,6 +5,8 @@ Phase 2C: get_due_vocab, record_review, add_vocab_term, mark_used_for_real,
            get_vocab_term_by_name.
 Phase 3: get_speech_metrics, get_rubric_scores, get_evidence_list,
          get_vocab_stats, get_tutor_calibration_age, get_overview_stats.
+Phase 4: weakest_dimension, get_or_create_conversation_state, start_drill,
+          complete_drill, get_drill_history.
 """
 
 from datetime import date, timedelta
@@ -14,6 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import (
     Assessment,
+    ConversationState,
+    DrillRun,
     Evidence,
     Gate,
     PracticeSession,
@@ -235,6 +239,226 @@ async def mark_vocab_used_by_names(db: AsyncSession, terms: list[str]) -> int:
             vocab.used_for_real = True
             count += 1
     return count
+
+
+# ---------------------------------------------------------------------------
+# Phase 4 — Drills
+# ---------------------------------------------------------------------------
+
+_DIMENSIONS = ["structure", "answered", "grammar", "register", "pace", "commercial"]
+
+
+async def weakest_dimension(db: AsyncSession, days: int = 60) -> str | None:
+    """Find the dimension with the lowest average AI score over recent assessments.
+
+    Returns the dimension name, or None if no assessments exist.
+    """
+    cutoff = date.today() - timedelta(days=days)
+    result = await db.execute(
+        select(Assessment.scores)
+        .where(Assessment.source == "ai", Assessment.date >= cutoff)
+        .order_by(desc(Assessment.date))
+        .limit(20)
+    )
+    rows = result.scalars().all()
+    if not rows:
+        return None
+
+    # Average each dimension across available assessments
+    totals: dict[str, list[int]] = {d: [] for d in _DIMENSIONS}
+    for scores in rows:
+        if not isinstance(scores, dict):
+            continue
+        for dim in _DIMENSIONS:
+            val = scores.get(dim)
+            if isinstance(val, int) and 1 <= val <= 5:
+                totals[dim].append(val)
+
+    # Find the lowest average
+    averages = {}
+    for dim, vals in totals.items():
+        if vals:
+            averages[dim] = sum(vals) / len(vals)
+
+    if not averages:
+        return None
+
+    return min(averages, key=averages.get)
+
+
+async def get_or_create_conversation_state(db: AsyncSession) -> ConversationState:
+    """Get the singleton conversation state row, or create it if missing."""
+    result = await db.execute(select(ConversationState).limit(1))
+    state = result.scalar_one_or_none()
+    if state is None:
+        state = ConversationState(mode="coach", turn_index=0, traps_pending=[])
+        db.add(state)
+        await db.flush()
+    return state
+
+
+async def update_conversation_state(
+    db: AsyncSession,
+    *,
+    mode: str | None = None,
+    drill_run_id: int | None = None,
+    persona: str | None = None,
+    turn_index: int | None = None,
+    traps_pending: list[str] | None = None,
+) -> None:
+    """Update conversation state fields (only non-None values are applied)."""
+    state = await get_or_create_conversation_state(db)
+    if mode is not None:
+        state.mode = mode
+    if drill_run_id is not None:
+        state.drill_run_id = drill_run_id
+    if persona is not None:
+        state.persona = persona
+    if turn_index is not None:
+        state.turn_index = turn_index
+    if traps_pending is not None:
+        state.traps_pending = traps_pending
+    await db.flush()
+
+
+async def start_drill(
+    db: AsyncSession,
+    *,
+    kind: str,
+    persona: str,
+    weak_dim: str | None = None,
+) -> int:
+    """Create a new DrillRun and set conversation state to drill mode.
+
+    Returns the drill_run id.
+    """
+    run = DrillRun(
+        kind=kind,
+        persona=persona,
+        weak_dim_targeted=weak_dim,
+        transcript=[],
+        traps_sprung={},
+        completed=False,
+    )
+    db.add(run)
+    await db.flush()
+
+    # Set conversation state
+    traps = ["volunteer_hold", "silence", "impossible_question", "understated_complaint"]
+    await update_conversation_state(
+        db,
+        mode="drill",
+        drill_run_id=run.id,
+        persona=persona,
+        turn_index=0,
+        traps_pending=traps,
+    )
+    return run.id
+
+
+async def append_drill_turn(
+    db: AsyncSession,
+    *,
+    drill_run_id: int,
+    role: str,
+    content: str,
+) -> None:
+    """Append a turn to the drill transcript and increment turn_index."""
+    result = await db.execute(
+        select(DrillRun).where(DrillRun.id == drill_run_id)
+    )
+    run = result.scalar_one_or_none()
+    if run is None:
+        return
+
+    transcript = list(run.transcript) if run.transcript else []
+    transcript.append({"role": role, "content": content})
+    run.transcript = transcript
+
+    # Increment turn index in state
+    state = await get_or_create_conversation_state(db)
+    state.turn_index = state.turn_index + 1
+    await db.flush()
+
+
+async def record_trap_sprung(
+    db: AsyncSession,
+    *,
+    drill_run_id: int,
+    trap_name: str,
+    result_text: str,
+) -> None:
+    """Record that a trap was sprung during a drill."""
+    res = await db.execute(
+        select(DrillRun).where(DrillRun.id == drill_run_id)
+    )
+    run = res.scalar_one_or_none()
+    if run is None:
+        return
+
+    traps = dict(run.traps_sprung) if run.traps_sprung else {}
+    traps[trap_name] = result_text
+    run.traps_sprung = traps
+
+    # Remove from pending
+    state = await get_or_create_conversation_state(db)
+    pending = list(state.traps_pending) if state.traps_pending else []
+    if trap_name in pending:
+        pending.remove(trap_name)
+    state.traps_pending = pending
+    await db.flush()
+
+
+async def complete_drill(
+    db: AsyncSession,
+    *,
+    drill_run_id: int,
+    verdict: str,
+) -> None:
+    """Complete a drill run, save verdict, reset conversation state to coach."""
+    res = await db.execute(
+        select(DrillRun).where(DrillRun.id == drill_run_id)
+    )
+    run = res.scalar_one_or_none()
+    if run:
+        run.completed = True
+        run.verdict = verdict
+
+    # Reset state to coach mode
+    await update_conversation_state(
+        db,
+        mode="coach",
+        drill_run_id=None,
+        persona=None,
+        turn_index=0,
+        traps_pending=[],
+    )
+    await db.flush()
+
+
+async def get_drill_history(db: AsyncSession, limit: int = 20) -> list[dict]:
+    """Return recent completed drills for the dashboard."""
+    result = await db.execute(
+        select(DrillRun)
+        .where(DrillRun.completed.is_(True))
+        .order_by(desc(DrillRun.created_at))
+        .limit(limit)
+    )
+    rows = result.scalars().all()
+    return [
+        {
+            "id": r.id,
+            "date": r.created_at.strftime("%Y-%m-%d") if r.created_at else "",
+            "kind": r.kind,
+            "persona": r.persona,
+            "weak_dim_targeted": r.weak_dim_targeted,
+            "traps_sprung": r.traps_sprung or {},
+            "traps_count": len(r.traps_sprung) if r.traps_sprung else 0,
+            "verdict": r.verdict,
+            "turns": len(r.transcript) if r.transcript else 0,
+        }
+        for r in rows
+    ]
 
 
 # ---------------------------------------------------------------------------
