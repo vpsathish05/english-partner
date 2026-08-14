@@ -69,7 +69,7 @@ SCHEDULE = {
 
 
 async def _send_daily_reminder() -> None:
-    """Send the morning nudge based on day of week."""
+    """Send the morning nudge based on day of week, with contextual weakest-dim advice."""
     settings = get_settings()
     today = datetime.now().weekday()  # 0=Mon
     title, detail = SCHEDULE[today]
@@ -78,9 +78,33 @@ async def _send_daily_reminder() -> None:
         text = f"🌿 {title}\n{detail}"
     else:
         from app.bot.prompts import get_random_prompt, format_prompt
+        from app.db.engine import SessionFactory
+        from app.db import repo
+
         prompt = get_random_prompt()
         prompt_text = format_prompt(prompt)
-        text = f"🔔 {title}\n\n{detail}\n\n━━━━━━━━━━━━━━━━━━━━\n\n{prompt_text}"
+
+        # Add contextual nudge based on weakest dimension
+        dim_nudge = ""
+        try:
+            async with SessionFactory() as db:
+                weak_dim = await repo.weakest_dimension(db)
+            if weak_dim:
+                dim_tips = {
+                    "structure": "Focus today: open with your recommendation FIRST, then give max 3 reasons.",
+                    "answered": "Focus today: before you finish speaking, ask yourself — did I actually answer the question?",
+                    "grammar": "Focus today: watch article usage (a/the) and subject-verb agreement.",
+                    "register": "Focus today: professional tone — not too casual, not too stiff. Imagine a UK SteerCo.",
+                    "pace": "Focus today: embrace short pauses. They sound confident. Long stalls mid-clause don't.",
+                    "commercial": "Focus today: do NOT volunteer dates, costs, or scope. Route those to your lead.",
+                }
+                tip = dim_tips.get(weak_dim, "")
+                if tip:
+                    dim_nudge = f"\n\n🎯 {tip}"
+        except Exception:
+            log.debug("weakest dim lookup failed for morning nudge", exc_info=True)
+
+        text = f"🔔 {title}\n\n{detail}{dim_nudge}\n\n━━━━━━━━━━━━━━━━━━━━\n\n{prompt_text}"
 
     try:
         await _bot.send_message(
@@ -161,6 +185,150 @@ async def _send_vocab_quiz() -> None:
         log.exception("failed to send vocab quiz")
 
 
+# ──────────────────────────────────────────────────────────────────────────────
+# Phase 5 — Proactive nudges
+# ──────────────────────────────────────────────────────────────────────────────
+
+
+async def _send_weekly_digest() -> None:
+    """Sunday 7:00 PM: week-in-review summary."""
+    from datetime import date, timedelta
+    from app.db.engine import SessionFactory
+    from app.db import repo
+
+    settings = get_settings()
+
+    async with SessionFactory() as db:
+        progress = await repo.get_progress(db, window_days=7)
+        vocab_stats = await repo.get_vocab_stats(db)
+        weak_dim = await repo.weakest_dimension(db)
+        calibration_age = await repo.get_tutor_calibration_age(db)
+
+    # Build digest
+    hours_week = progress["total_hours"]  # This is all-time; compute week hours
+    # Sessions this week is already in progress
+    sessions = progress["sessions_this_week"]
+
+    lines = [
+        "📊 Weekly Digest",
+        "",
+        f"Sessions this week: {sessions}",
+        f"Total hours (all time): {progress['total_hours']} / {progress['hours_target']}",
+        f"Evidence items: {progress['evidence_count']}",
+    ]
+
+    if vocab_stats["total"] > 0:
+        lines.append(
+            f"Vocab: {vocab_stats['used_for_real']}/{vocab_stats['total']} used for real, "
+            f"{vocab_stats['due_count']} due for review"
+        )
+
+    if weak_dim:
+        lines.append(f"Weakest dimension: {weak_dim}")
+
+    if calibration_age is not None:
+        lines.append(f"Tutor calibration: {calibration_age} days ago")
+    else:
+        lines.append("Tutor calibration: never (book a session!)")
+
+    # Encouragement or nudge
+    lines.append("")
+    if sessions >= 5:
+        lines.append("Strong week. Keep the consistency going.")
+    elif sessions >= 3:
+        lines.append("Decent week. One more session would have been ideal.")
+    elif sessions > 0:
+        lines.append("Light week. Volume is where the gains come from.")
+    else:
+        lines.append("No sessions this week. What got in the way?")
+
+    text = "\n".join(lines)
+
+    try:
+        await _bot.send_message(
+            chat_id=settings.telegram_allowed_chat_id,
+            text=text,
+            parse_mode=None,
+        )
+        log.info("weekly digest sent")
+    except Exception:
+        log.exception("failed to send weekly digest")
+
+
+async def _send_tutor_prompt() -> None:
+    """Check tutor calibration age. If >35 days, nudge to book a session."""
+    from app.db.engine import SessionFactory
+    from app.db import repo
+
+    settings = get_settings()
+
+    async with SessionFactory() as db:
+        calibration_age = await repo.get_tutor_calibration_age(db)
+
+    # Only nudge if overdue (>35 days = more than 5 weeks)
+    if calibration_age is None or calibration_age > 35:
+        age_text = f"{calibration_age} days" if calibration_age else "never"
+        text = (
+            f"🎓 Tutor Calibration Overdue\n\n"
+            f"Last tutor assessment: {age_text}.\n"
+            f"AI scores drift without ground truth. Your tutor sees things "
+            f"the model cannot: pronunciation, intonation, confidence.\n\n"
+            f"Book a tutor session this week. Bring your last 3 recordings."
+        )
+
+        try:
+            await _bot.send_message(
+                chat_id=settings.telegram_allowed_chat_id,
+                text=text,
+                parse_mode=None,
+            )
+            log.info("tutor prompt sent (age: %s)", age_text)
+        except Exception:
+            log.exception("failed to send tutor prompt")
+
+
+async def _send_gate_escalation() -> None:
+    """If gates remain unmet after the plan has been running 4+ weeks, escalate."""
+    from datetime import date
+    from app.db.engine import SessionFactory
+    from app.db import repo
+
+    settings = get_settings()
+
+    # Only escalate if plan has been running at least 4 weeks
+    plan_start = settings.plan_start_date
+    weeks_elapsed = (date.today() - plan_start).days // 7
+    if weeks_elapsed < 4:
+        return
+
+    async with SessionFactory() as db:
+        gates = await repo.get_gates(db)
+
+    unmet = [g for g in gates if not g.done]
+    if not unmet:
+        return  # All gates met
+
+    gate_names = ", ".join(g.key for g in unmet)
+    text = (
+        f"🚨 Gate Escalation — Week {weeks_elapsed}\n\n"
+        f"Unmet gates: {gate_names}\n\n"
+        f"These outrank practice hours. A UK posting is mostly a commercial "
+        f"and immigration decision. No amount of speaking practice changes "
+        f"that without these gates clearing.\n\n"
+        f"What's blocking each one? What action can you take THIS WEEK?"
+    )
+
+    try:
+        await _bot.send_message(
+            chat_id=settings.telegram_allowed_chat_id,
+            text=text,
+            parse_mode=None,
+        )
+        log.info("gate escalation sent: %s", gate_names)
+    except Exception:
+        log.exception("failed to send gate escalation")
+
+
 _scheduler = AsyncIOScheduler(timezone="Asia/Kolkata")
 
 # Morning reminder at 7:00 AM IST
@@ -187,11 +355,38 @@ _scheduler.add_job(
     replace_existing=True,
 )
 
+# Weekly digest: Sunday 7:00 PM IST
+_scheduler.add_job(
+    _send_weekly_digest,
+    CronTrigger(day_of_week="sun", hour=19, minute=0, timezone="Asia/Kolkata"),
+    id="weekly_digest",
+    replace_existing=True,
+)
+
+# Tutor calibration check: every Monday 9:00 AM IST
+_scheduler.add_job(
+    _send_tutor_prompt,
+    CronTrigger(day_of_week="mon", hour=9, minute=0, timezone="Asia/Kolkata"),
+    id="tutor_prompt",
+    replace_existing=True,
+)
+
+# Gate escalation: every Monday 10:00 AM IST (after tutor prompt)
+_scheduler.add_job(
+    _send_gate_escalation,
+    CronTrigger(day_of_week="mon", hour=10, minute=0, timezone="Asia/Kolkata"),
+    id="gate_escalation",
+    replace_existing=True,
+)
+
 
 async def start_polling() -> None:
     """Start long polling + scheduler. Called from FastAPI lifespan."""
     _scheduler.start()
-    log.info("scheduler started (morning 7:00, vocab 8:00, evening 21:30 IST)")
+    log.info(
+        "scheduler started: morning 7:00, vocab 8:00, evening 21:30, "
+        "weekly Sun 19:00, tutor Mon 9:00, gates Mon 10:00 IST"
+    )
     log.info("telegram bot starting long-poll...")
     try:
         await _dp.start_polling(_bot, handle_signals=False)
