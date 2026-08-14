@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}Kaval — Vocabulary{% endblock %}
+
+{% block content %}
+<h2>Vocabulary</h2>
+<p style="font-size:0.85rem;color:var(--text-muted);margin-bottom:24px;">
+    Enterprise IT terms tracked via spaced repetition (days 1/3/7/21).
+    A term isn't learned until used with a real person.
+</p>
+
+{# --- Stats --- #}
+<div class="grid">
+    <div class="stat">
+        <div class="stat-label">Total Terms</div>
+        <div class="stat-value blue">{{ stats.total }}</div>
+    </div>
+    <div class="stat">
+        <div class="stat-label">Used for Real</div>
+        <div class="stat-value green">{{ stats.used_for_real }}</div>
+        <div class="stat-detail">
+            {% if stats.total > 0 %}
+            {{ ((stats.used_for_real / stats.total) * 100) | round(0) | int }}% of total
+            {% else %}—{% endif %}
+        </div>
+    </div>
+    <div class="stat">
+        <div class="stat-label">Due for Review</div>
+        <div class="stat-value {% if stats.due_count > 10 %}amber{% else %}blue{% endif %}">
+            {{ stats.due_count }}
+        </div>
+        <div class="stat-detail">need practice</div>
+    </div>
+    <div class="stat">
+        <div class="stat-label">Recognition Gap</div>
+        <div class="stat-value {% if stats.total - stats.used_for_real > 15 %}red{% elif stats.total - stats.used_for_real > 5 %}amber{% else %}green{% endif %}">
+            {{ stats.total - stats.used_for_real }}
+        </div>
+        <div class="stat-detail">added but never used live</div>
+    </div>
+</div>
+
+{% if stats.total == 0 %}
+<div class="empty">
+    <p>No vocabulary terms added yet.</p>
+    <p>Terms will appear here once the vocabulary delivery feature is active (Phase 2C).</p>
+</div>
+{% else %}
+
+{# --- Due for review table --- #}
+{% if stats.terms_due %}
+<div class="card">
+    <h3>Due for Review</h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Term</th>
+                <th>Meaning</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for term in stats.terms_due %}
+            <tr>
+                <td style="font-weight:500;">{{ term.term }}</td>
+                <td style="color:var(--text-muted);">{{ term.meaning }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% if stats.due_count > 20 %}
+    <p style="font-size:0.75rem;color:var(--text-muted);margin-top:8px;">
+        Showing 20 of {{ stats.due_count }} due terms.
+    </p>
+    {% endif %}
+</div>
+{% endif %}
+
+{% endif %}
+{% endblock %}

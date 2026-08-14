@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% block title %}Kaval — Evidence{% endblock %}
+
+{% block extra_head %}
+<style>
+    /* Print-specific overrides for evidence page */
+    @media print {
+        .print-header {
+            display: block !important;
+            text-align: center;
+            margin-bottom: 24px;
+        }
+        .print-header h1 { font-size: 1.5rem; color: black; }
+        .print-header p { font-size: 0.85rem; color: #555; }
+
+        .evidence-table th { background: #f5f5f5 !important; color: black !important; }
+        .evidence-table td { color: black !important; }
+        .evidence-table tr:nth-child(even) td { background: #fafafa; }
+
+        .evidence-count { display: block !important; text-align: center; margin-bottom: 16px; color: #333; }
+    }
+
+    @media screen {
+        .print-header { display: none; }
+        .evidence-count { display: none; }
+    }
+
+    .evidence-table { margin-top: 12px; }
+    .evidence-table .kind-cell { white-space: nowrap; }
+</style>
+{% endblock %}
+
+{% block content %}
+{# Print-only header #}
+<div class="print-header">
+    <h1>Evidence of Client-Facing Activity</h1>
+    <p>Sathish — Kaval Coaching Programme</p>
+</div>
+
+<h2 class="no-print">Evidence</h2>
+<p class="no-print" style="font-size:0.85rem;color:var(--text-muted);margin-bottom:16px;">
+    Career-relevant items. This is the page you show your manager.
+    <button onclick="window.print()" style="margin-left:12px;padding:4px 12px;border-radius:4px;border:1px solid var(--border);background:var(--surface);color:var(--text);cursor:pointer;font-size:0.8rem;">
+        Print
+    </button>
+</p>
+
+<div class="evidence-count">
+    <strong>{{ items | length }}</strong> evidence items recorded
+</div>
+
+{% if not items %}
+<div class="empty">
+    <p>No evidence logged yet.</p>
+    <p>Use the bot's Evidence button to log client calls, presentations, and other activities.</p>
+</div>
+{% else %}
+
+<div class="card">
+    <table class="evidence-table">
+        <thead>
+            <tr>
+                <th style="width:100px;">Date</th>
+                <th style="width:160px;">Type</th>
+                <th>Description</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for item in items %}
+            <tr>
+                <td>{{ item.date }}</td>
+                <td class="kind-cell">
+                    {% set kind_icons = {
+                        'client_call_attended': 'Client Call',
+                        'wrote_minutes': 'Wrote Minutes',
+                        'status_report': 'Status Report',
+                        'internal_presentation': 'Presentation',
+                        'answered_question_live': 'Answered Live',
+                        'handled_escalation': 'Escalation',
+                        'delivered_demo': 'Demo'
+                    } %}
+                    {{ kind_icons.get(item.kind, item.kind | replace('_', ' ') | title) }}
+                </td>
+                <td>{{ item.description }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+<p style="font-size:0.75rem;color:var(--text-muted);margin-top:12px;" class="no-print">
+    {{ items | length }} item{{ 's' if items | length != 1 else '' }} total
+</p>
+
+{% endif %}
+{% endblock %}

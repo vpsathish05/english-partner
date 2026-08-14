@@ -1,0 +1,288 @@
+"""All database queries. Nothing above this layer writes SQL.
+
+Phase 1: create_session, get_progress, add_evidence, get_gates, update_gate.
+Phase 3: get_speech_metrics, get_rubric_scores, get_evidence_list,
+         get_vocab_stats, get_tutor_calibration_age, get_overview_stats.
+"""
+
+from datetime import date, timedelta
+
+from sqlalchemy import desc, func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models import (
+    Assessment,
+    Evidence,
+    Gate,
+    PracticeSession,
+    Utterance,
+    Vocab,
+    VocabReview,
+)
+
+
+async def create_session(
+    db: AsyncSession,
+    *,
+    session_date: date,
+    kind: str,
+    minutes: int,
+    note: str | None = None,
+) -> int:
+    """Insert a practice session, return its id."""
+    row = PracticeSession(date=session_date, kind=kind, minutes=minutes, note=note)
+    db.add(row)
+    await db.flush()
+    return row.id
+
+
+async def get_progress(db: AsyncSession, window_days: int = 28) -> dict:
+    """Return summary stats for the dashboard and the agent's get_progress tool."""
+    cutoff = date.today() - timedelta(days=window_days)
+
+    # Total hours all time
+    total_mins = await db.scalar(
+        select(func.coalesce(func.sum(PracticeSession.minutes), 0))
+    )
+
+    # Sessions in window
+    window_count = await db.scalar(
+        select(func.count()).select_from(PracticeSession).where(PracticeSession.date >= cutoff)
+    )
+
+    # Sessions this week (Mon=0)
+    today = date.today()
+    week_start = today - timedelta(days=today.weekday())
+    week_count = await db.scalar(
+        select(func.count())
+        .select_from(PracticeSession)
+        .where(PracticeSession.date >= week_start)
+    )
+
+    # Evidence count
+    evidence_count = await db.scalar(select(func.count()).select_from(Evidence))
+
+    # Gates
+    gates = await get_gates(db)
+    gates_done = sum(1 for g in gates if g.done)
+
+    return {
+        "total_hours": round(total_mins / 60, 1),
+        "hours_target": 115,
+        "sessions_this_week": week_count,
+        "sessions_in_window": window_count,
+        "window_days": window_days,
+        "evidence_count": evidence_count,
+        "gates_done": gates_done,
+        "gates_total": 3,
+        "gates": [{"key": g.key, "done": g.done, "note": g.note} for g in gates],
+    }
+
+
+async def add_evidence(
+    db: AsyncSession,
+    *,
+    evidence_date: date,
+    kind: str,
+    description: str,
+) -> int:
+    """Insert an evidence item, return its id."""
+    row = Evidence(date=evidence_date, kind=kind, description=description)
+    db.add(row)
+    await db.flush()
+    return row.id
+
+
+async def get_gates(db: AsyncSession) -> list[Gate]:
+    """Return all three gate rows."""
+    result = await db.execute(select(Gate).order_by(Gate.key))
+    return list(result.scalars().all())
+
+
+async def update_gate(
+    db: AsyncSession,
+    *,
+    key: str,
+    done: bool,
+    note: str | None = None,
+) -> None:
+    """Update a gate's status."""
+    stmt = update(Gate).where(Gate.key == key).values(done=done, note=note)
+    await db.execute(stmt)
+
+
+
+# ---------------------------------------------------------------------------
+# Phase 3 — Dashboard queries
+# ---------------------------------------------------------------------------
+
+
+async def get_speech_metrics(db: AsyncSession, days: int = 90) -> list[dict]:
+    """Return utterance-level deterministic metrics for charting.
+
+    Each row: {date, duration_s, wpm, filler_count, fillers_per_min,
+    stalls, unfinished_sentences, type_token_ratio, word_count}.
+    """
+    cutoff = date.today() - timedelta(days=days)
+    result = await db.execute(
+        select(Utterance)
+        .where(Utterance.created_at >= cutoff)
+        .order_by(Utterance.created_at)
+    )
+    rows = result.scalars().all()
+    out = []
+    for u in rows:
+        duration_min = float(u.duration_s) / 60 if u.duration_s else 0
+        fillers_per_min = round(u.filler_count / duration_min, 1) if duration_min > 0 else 0
+        stalls = 0
+        if u.pause_stats and isinstance(u.pause_stats, dict):
+            hist = u.pause_stats.get("histogram", {})
+            stalls = hist.get("2000+", 0)
+        out.append({
+            "date": u.created_at.strftime("%Y-%m-%d") if u.created_at else "",
+            "duration_s": float(u.duration_s),
+            "wpm": float(u.wpm),
+            "filler_count": u.filler_count,
+            "fillers_per_min": fillers_per_min,
+            "stalls": stalls,
+            "unfinished_sentences": u.unfinished_sentences,
+            "type_token_ratio": float(u.type_token_ratio) if u.type_token_ratio else 0,
+            "word_count": u.word_count,
+        })
+    return out
+
+
+async def get_rubric_scores(
+    db: AsyncSession, days: int = 90, source: str | None = None
+) -> list[dict]:
+    """Return assessment scores over time for charting.
+
+    Each row: {date, source, structure, answered, grammar, register, pace, commercial}.
+    If source is given, filters to that source only.
+    """
+    cutoff = date.today() - timedelta(days=days)
+    stmt = select(Assessment).where(Assessment.date >= cutoff)
+    if source:
+        stmt = stmt.where(Assessment.source == source)
+    stmt = stmt.order_by(Assessment.date)
+    result = await db.execute(stmt)
+    rows = result.scalars().all()
+    out = []
+    for a in rows:
+        scores = a.scores or {}
+        out.append({
+            "date": a.date.isoformat() if a.date else "",
+            "source": a.source,
+            "structure": scores.get("structure"),
+            "answered": scores.get("answered"),
+            "grammar": scores.get("grammar"),
+            "register": scores.get("register"),
+            "pace": scores.get("pace"),
+            "commercial": scores.get("commercial"),
+        })
+    return out
+
+
+async def get_evidence_list(db: AsyncSession) -> list[dict]:
+    """Return all evidence items, most recent first."""
+    result = await db.execute(
+        select(Evidence).order_by(desc(Evidence.date))
+    )
+    rows = result.scalars().all()
+    return [
+        {
+            "id": e.id,
+            "date": e.date.isoformat() if e.date else "",
+            "kind": e.kind,
+            "description": e.description,
+        }
+        for e in rows
+    ]
+
+
+async def get_vocab_stats(db: AsyncSession) -> dict:
+    """Return vocabulary summary for dashboard.
+
+    {total, used_for_real, due_count, terms_due: [...]}
+    Due = added but has fewer than 4 reviews (days 1/3/7/21 schedule).
+    """
+    total = await db.scalar(select(func.count()).select_from(Vocab)) or 0
+    used = await db.scalar(
+        select(func.count()).select_from(Vocab).where(Vocab.used_for_real.is_(True))
+    ) or 0
+
+    # Due for review: terms with fewer than 4 reviews
+    # Subquery to count reviews per vocab item
+    review_count_sq = (
+        select(
+            VocabReview.vocab_id,
+            func.count().label("review_count"),
+        )
+        .group_by(VocabReview.vocab_id)
+        .subquery()
+    )
+    # Terms that either have no reviews at all or fewer than 4
+    due_result = await db.execute(
+        select(Vocab)
+        .outerjoin(review_count_sq, Vocab.id == review_count_sq.c.vocab_id)
+        .where(
+            (review_count_sq.c.review_count < 4) | (review_count_sq.c.review_count.is_(None))
+        )
+        .order_by(Vocab.added_on)
+    )
+    due_terms = due_result.scalars().all()
+
+    return {
+        "total": total,
+        "used_for_real": used,
+        "due_count": len(due_terms),
+        "terms_due": [
+            {"id": v.id, "term": v.term, "meaning": v.meaning}
+            for v in due_terms[:20]  # Cap at 20 for display
+        ],
+    }
+
+
+async def get_tutor_calibration_age(db: AsyncSession) -> int | None:
+    """Days since the last tutor assessment. None if no tutor assessments exist."""
+    last_tutor_date = await db.scalar(
+        select(func.max(Assessment.date)).where(Assessment.source == "tutor")
+    )
+    if last_tutor_date is None:
+        return None
+    return (date.today() - last_tutor_date).days
+
+
+async def get_overview_stats(db: AsyncSession) -> dict:
+    """Comprehensive stats for the overview page.
+
+    Combines get_progress data with tutor calibration age and adherence calc.
+    """
+    progress = await get_progress(db)
+    calibration_age = await get_tutor_calibration_age(db)
+
+    # Adherence: % of days with at least one session in the last 28 days (excl Sundays)
+    cutoff = date.today() - timedelta(days=28)
+    result = await db.execute(
+        select(PracticeSession.date)
+        .where(PracticeSession.date >= cutoff)
+        .distinct()
+    )
+    active_days = {row[0] for row in result.all()}
+
+    # Count non-Sunday days in the window
+    eligible_days = 0
+    for i in range(28):
+        d = cutoff + timedelta(days=i + 1)
+        if d.weekday() != 6:  # Skip Sundays
+            eligible_days += 1
+
+    adherence_pct = round(len(active_days) / eligible_days * 100) if eligible_days else 0
+
+    return {
+        **progress,
+        "tutor_calibration_age": calibration_age,
+        "adherence_pct": adherence_pct,
+        "active_days_28": len(active_days),
+        "eligible_days_28": eligible_days,
+    }

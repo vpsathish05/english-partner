@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block title %}Kaval — Overview{% endblock %}
+
+{% block content %}
+<h2>Overview</h2>
+
+{# --- Gates (surface above everything else) --- #}
+<div class="card">
+    <h3>Gates</h3>
+    <p style="font-size:0.8rem;color:var(--text-muted);margin-bottom:12px;">
+        These outrank practice hours. A UK posting is mostly a commercial and immigration decision.
+    </p>
+    {% for gate in stats.gates %}
+    <div class="gate">
+        <span class="gate-indicator {{ 'done' if gate.done else 'pending' }}"
+              aria-label="{{ gate.key }}: {{ 'done' if gate.done else 'not done' }}"></span>
+        <span class="gate-label">{{ gate.key }}</span>
+        {% if gate.note %}
+        <span class="gate-note">— {{ gate.note }}</span>
+        {% endif %}
+    </div>
+    {% endfor %}
+</div>
+
+{# --- Tutor calibration warning --- #}
+{% if stats.tutor_calibration_age is none %}
+<div class="warning">
+    No tutor assessment on record. AI scores are directional only — book a tutor session for ground truth.
+</div>
+{% elif stats.tutor_calibration_age > 35 %}
+<div class="warning">
+    Last tutor assessment was {{ stats.tutor_calibration_age }} days ago (over 5 weeks).
+    AI scores drift without recalibration. Book a tutor session.
+</div>
+{% endif %}
+
+{# --- Key stats --- #}
+<div class="grid">
+    <div class="stat">
+        <div class="stat-label">Total Hours</div>
+        <div class="stat-value blue">{{ stats.total_hours }}</div>
+        <div class="stat-detail">of {{ stats.hours_target }} target</div>
+    </div>
+    <div class="stat">
+        <div class="stat-label">Adherence (28d)</div>
+        <div class="stat-value {% if stats.adherence_pct >= 80 %}green{% elif stats.adherence_pct >= 50 %}amber{% else %}red{% endif %}">
+            {{ stats.adherence_pct }}%
+        </div>
+        <div class="stat-detail">{{ stats.active_days_28 }} of {{ stats.eligible_days_28 }} days</div>
+    </div>
+    <div class="stat">
+        <div class="stat-label">This Week</div>
+        <div class="stat-value blue">{{ stats.sessions_this_week }}</div>
+        <div class="stat-detail">sessions</div>
+    </div>
+    <div class="stat">
+        <div class="stat-label">Last 28 Days</div>
+        <div class="stat-value blue">{{ stats.sessions_in_window }}</div>
+        <div class="stat-detail">sessions</div>
+    </div>
+    <div class="stat">
+        <div class="stat-label">Evidence Items</div>
+        <div class="stat-value green">{{ stats.evidence_count }}</div>
+        <div class="stat-detail"><a href="/evidence" style="color:var(--text-muted)">view all</a></div>
+    </div>
+    <div class="stat">
+        <div class="stat-label">Tutor Calibration</div>
+        <div class="stat-value {% if stats.tutor_calibration_age is none or stats.tutor_calibration_age > 35 %}red{% elif stats.tutor_calibration_age > 21 %}amber{% else %}green{% endif %}">
+            {% if stats.tutor_calibration_age is none %}—{% else %}{{ stats.tutor_calibration_age }}d{% endif %}
+        </div>
+        <div class="stat-detail">days since last tutor score</div>
+    </div>
+</div>
+
+{# --- Hours progress bar --- #}
+<div class="card">
+    <h3>Hours Progress</h3>
+    {% set pct = (stats.total_hours / stats.hours_target * 100) | round(1) if stats.hours_target else 0 %}
+    <div style="display:flex;align-items:center;gap:16px;">
+        <div style="flex:1;background:var(--border);border-radius:4px;height:12px;overflow:hidden;">
+            <div style="width:{{ [pct, 100] | min }}%;height:100%;background:var(--blue);border-radius:4px;transition:width 0.3s;"
+                 role="progressbar" aria-valuenow="{{ stats.total_hours }}" aria-valuemin="0" aria-valuemax="{{ stats.hours_target }}"
+                 aria-label="Hours progress: {{ stats.total_hours }} of {{ stats.hours_target }}"></div>
+        </div>
+        <span style="font-size:0.85rem;color:var(--text-muted);min-width:60px;">{{ pct }}%</span>
+    </div>
+</div>
+{% endblock %}
