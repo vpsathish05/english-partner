@@ -6,6 +6,7 @@ AllowlistMiddleware registered FIRST, on every router.
 
 import logging
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
@@ -71,7 +72,7 @@ SCHEDULE = {
 async def _send_daily_reminder() -> None:
     """Send the morning nudge based on day of week, with contextual weakest-dim advice."""
     settings = get_settings()
-    today = datetime.now().weekday()  # 0=Mon
+    today = datetime.now(ZoneInfo("Asia/Kolkata")).weekday()  # 0=Mon
     title, detail = SCHEDULE[today]
 
     if today == 6:  # Sunday — rest day

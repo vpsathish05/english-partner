@@ -24,11 +24,14 @@ EvidenceKind = Literal[
 ]
 
 
-def _parse_date(s: str) -> date:
-    """Parse ISO date or 'today'."""
+def _parse_date(s: str) -> date | str:
+    """Parse ISO date or 'today'. Returns error string on failure."""
     if s.strip().lower() == "today":
         return date.today()
-    return date.fromisoformat(s)
+    try:
+        return date.fromisoformat(s.strip())
+    except (ValueError, TypeError):
+        return f"Error: could not parse date '{s}'. Use ISO format (YYYY-MM-DD) or 'today'."
 
 
 async def log_session(
@@ -40,6 +43,8 @@ async def log_session(
 ) -> str:
     """Log a practice session. date: ISO or 'today'. kind: solo|tutor|writing|drill."""
     d = _parse_date(session_date)
+    if isinstance(d, str):
+        return d  # Error message
     if minutes < 1 or minutes > 480:
         return "Error: minutes must be between 1 and 480."
     async with SessionFactory() as db:
@@ -71,6 +76,8 @@ async def log_evidence(
 ) -> str:
     """Log a career-evidence item. This is what you show your manager."""
     d = _parse_date(evidence_date)
+    if isinstance(d, str):
+        return d  # Error message
     if not description.strip():
         return "Error: description cannot be empty."
     async with SessionFactory() as db:

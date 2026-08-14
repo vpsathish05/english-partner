@@ -4,7 +4,7 @@ import logging
 from datetime import date
 
 from aiogram import Router, F
-from aiogram.enums import ParseMode
+from aiogram.enums import ChatAction, ParseMode
 from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.filters import Command
 
@@ -809,8 +809,17 @@ async def handle_voice(message: Message) -> None:
         # Transcribe
         result = await transcribe(tmp_path)
 
+        # Guard: empty transcript (silence or failed recognition)
+        word_count = len(result.text.split())
+        if word_count == 0 or not result.text.strip():
+            await message.answer(
+                "🎙️ Couldn't detect any speech in that recording. Try again?",
+                parse_mode=None,
+            )
+            return
+
         # Deterministic metrics
-        wpm = words_per_minute(len(result.text.split()), result.duration_s)
+        wpm = words_per_minute(word_count, result.duration_s)
         fillers = count_fillers(result.text)
         fillers_per_min = fillers / (result.duration_s / 60) if result.duration_s > 0 else 0
         pause_stats = analyse_pauses(result.word_timestamps)
@@ -835,17 +844,18 @@ async def handle_voice(message: Message) -> None:
         settings = get_settings()
         async with SessionFactory() as db:
             # Auto-log session
-            await repo.create_session(
+            session_id = await repo.create_session(
                 db, session_date=date.today(), kind="solo",
                 minutes=max(1, int(result.duration_s / 60)),
             )
 
-            # Save utterance
+            # Save utterance (linked to session)
             from app.db.models import Utterance
             utt = Utterance(
+                session_id=session_id,
                 transcript=result.text,
                 duration_s=result.duration_s,
-                word_count=len(result.text.split()),
+                word_count=word_count,
                 wpm=round(wpm, 2),
                 filler_count=fillers,
                 pause_stats=pause_stats.to_dict(),
@@ -859,6 +869,7 @@ async def handle_voice(message: Message) -> None:
             await db.commit()
 
         # Get LLM assessment
+        await message.answer_chat_action(ChatAction.TYPING)
         from app.agent.rubric import ANCHORS
         assess_prompt = (
             f"Score this spoken answer.\n\n"
@@ -909,11 +920,15 @@ async def handle_voice(message: Message) -> None:
         # Check for vocab terms used in transcript
         vocab_notice = ""
         try:
+            import re as _re
             async with SessionFactory() as db:
                 all_terms = await repo.get_all_vocab_terms(db)
-                # Case-insensitive match of known terms in transcript
+                # Word-boundary match of known terms in transcript
                 transcript_lower = result.text.lower()
-                used_terms = [t for t in all_terms if t.lower() in transcript_lower]
+                used_terms = [
+                    t for t in all_terms
+                    if _re.search(r'\b' + _re.escape(t.lower()) + r'\b', transcript_lower)
+                ]
                 if used_terms:
                     count = await repo.mark_vocab_used_by_names(db, used_terms)
                     await db.commit()
@@ -959,6 +974,7 @@ async def handle_text(message: Message) -> None:
             return
 
     log.info("user: %s", message.text[:80])
+    await message.answer_chat_action(ChatAction.TYPING)
 
     try:
         result = await agent.run(message.text)

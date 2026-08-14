@@ -617,7 +617,7 @@ async def get_overview_stats(db: AsyncSession) -> dict:
         .where(PracticeSession.date >= cutoff)
         .distinct()
     )
-    active_days = {row[0] for row in result.all()}
+    active_days = {row[0] for row in result.all() if row[0].weekday() != 6}
 
     # Count non-Sunday days in the window
     eligible_days = 0
