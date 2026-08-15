@@ -2,78 +2,84 @@
 {% block title %}English Partner — Rubric Scores{% endblock %}
 
 {% block content %}
-<h2>Rubric Scores</h2>
-<p style="font-size:0.85rem;color:var(--text-muted);margin-bottom:24px;">
-    LLM-judged scores (1–5) on six dimensions. Directional only — do not treat as ground truth.
-    <span class="badge badge-amber">Judged</span>
-</p>
+<div class="page-header">
+    <h2>Rubric Scores</h2>
+    <p>LLM-judged scores (1-5) on six dimensions. Directional only. <span class="badge badge-amber">Judged</span></p>
+</div>
 
-<p style="font-size:0.8rem;color:var(--text-muted);margin-bottom:20px;">
-    <span style="display:inline-block;width:24px;border-top:2px solid var(--amber);margin-right:6px;vertical-align:middle;"></span> AI scores (dashed)
-    &nbsp;&nbsp;
-    <span style="display:inline-block;width:24px;border-top:2px solid var(--amber);margin-right:6px;vertical-align:middle;border-top-style:solid;"></span> Tutor scores (solid)
-    &nbsp;&nbsp;— Never averaged across sources.
-</p>
+<div class="legend">
+    <div class="legend-item">
+        <span class="legend-line dashed" style="border-color:hsl(var(--amber));"></span>
+        <span>AI scores</span>
+    </div>
+    <div class="legend-item">
+        <span class="legend-line solid" style="border-color:hsl(var(--amber));"></span>
+        <span>Tutor scores</span>
+    </div>
+    <span style="opacity:0.5;">&mdash; Never averaged across sources.</span>
+</div>
 
 {% if not ai_scores and not tutor_scores %}
-<div class="empty">
-    <p>No assessments recorded in the last 90 days.</p>
+<div class="empty-state">
+    <div class="empty-icon">&#9670;</div>
+    <p><strong>No assessments in the last 90 days.</strong></p>
     <p>Send a voice note to get AI rubric scores, or log a tutor session.</p>
 </div>
 {% else %}
 
-{# --- Per-dimension charts --- #}
+{# ─── Per-dimension charts ─── #}
 {% set dimensions = ['structure', 'answered', 'grammar', 'register', 'pace', 'commercial'] %}
-{% set dim_labels = {
-    'structure': 'Structure — Recommendation-first, max 3 reasons',
-    'answered': 'Answered — Did he actually answer the question',
-    'grammar': 'Grammar — Errors a UK client would notice',
-    'register': 'Register — Professional tone, not too casual or stiff',
-    'pace': 'Pace — Measured pauses vs searching stalls',
-    'commercial': 'Commercial — Did he commit without authority (WEIGHTED)'
+{% set dim_descriptions = {
+    'structure': 'Recommendation-first, max 3 reasons',
+    'answered': 'Did he actually answer the question',
+    'grammar': 'Errors a UK client would notice',
+    'register': 'Professional tone — not too casual, not too stiff',
+    'pace': 'Measured pauses vs searching stalls',
+    'commercial': 'Did he commit without authority (MOST WEIGHTED)'
 } %}
 
 {% for dim in dimensions %}
 <div class="card">
-    <h3>{{ dim_labels[dim] }}</h3>
-    <div class="chart-container" style="height:200px;">
-        <canvas id="chart_{{ dim }}" aria-label="{{ dim_labels[dim] }} — score trend over 90 days, AI vs tutor."></canvas>
+    <div class="card-header">
+        <div class="card-title" style="text-transform:capitalize;">{{ dim }}</div>
+        <div class="card-description">{{ dim_descriptions[dim] }}</div>
+    </div>
+    <div class="chart-wrapper" style="height:180px;">
+        <canvas id="chart_{{ dim }}" aria-label="{{ dim }} score trend, AI vs tutor."></canvas>
     </div>
 </div>
 {% endfor %}
 
-{# --- Latest scores summary table --- #}
+{# ─── Latest AI scores table ─── #}
 {% if ai_scores %}
 <div class="card">
-    <h3>Latest AI Assessment</h3>
+    <div class="card-header">
+        <div class="card-title">Latest AI Assessment</div>
+        <div class="card-description">{{ ai_scores[-1].date }}</div>
+    </div>
     {% set latest_ai = ai_scores[-1] %}
     <table>
         <thead>
-            <tr>
-                <th>Dimension</th>
-                <th>Score</th>
-                <th>Visual</th>
-            </tr>
+            <tr><th>Dimension</th><th>Score</th><th></th></tr>
         </thead>
         <tbody>
             {% for dim in dimensions %}
             <tr>
-                <td style="text-transform:capitalize;">{{ dim }}</td>
+                <td style="text-transform:capitalize;font-weight:500;">{{ dim }}</td>
                 <td>{{ latest_ai[dim] if latest_ai[dim] is not none else '—' }}/5</td>
                 <td>
                     {% if latest_ai[dim] is not none %}
-                    <div style="display:flex;gap:3px;">
+                    <div class="score-bar">
                         {% for i in range(5) %}
-                        <div style="width:16px;height:8px;border-radius:2px;background:{% if i < latest_ai[dim] %}var(--amber){% else %}var(--border){% endif %};"></div>
+                        <div class="dot {% if i < latest_ai[dim] %}filled{% endif %}"></div>
                         {% endfor %}
                     </div>
-                    {% else %}—{% endif %}
+                    {% endif %}
                 </td>
             </tr>
             {% endfor %}
         </tbody>
     </table>
-    <p style="font-size:0.75rem;color:var(--text-muted);margin-top:8px;">Date: {{ latest_ai.date }}</p>
 </div>
 {% endif %}
 
@@ -88,36 +94,30 @@
     const tutorData = {{ tutor_scores | tojson }};
     const dimensions = ['structure', 'answered', 'grammar', 'register', 'pace', 'commercial'];
 
-    const amber = '#fdd663';
-    const amberDim = 'rgba(253, 214, 99, 0.1)';
-    const gridColor = '#2d3038';
-    const textColor = '#9aa0a6';
+    const amber = 'hsl(47, 96%, 53%)';
+    const amberFill = 'hsla(47, 96%, 53%, 0.06)';
+    const gridColor = 'hsla(240, 3.7%, 15.9%, 0.8)';
+    const textColor = 'hsl(240, 5%, 64.9%)';
 
-    const commonOptions = {
+    const baseOptions = {
         responsive: true,
         maintainAspectRatio: false,
         interaction: { intersect: false, mode: 'index' },
         plugins: {
-            legend: { display: true, labels: { color: textColor, boxWidth: 20 } },
+            legend: { display: true, labels: { color: textColor, font: { family: 'Inter', size: 11 }, boxWidth: 16, padding: 16 } },
             tooltip: {
-                backgroundColor: '#1e2025',
-                borderColor: '#2d3038',
+                backgroundColor: 'hsl(240, 10%, 6%)',
+                borderColor: 'hsl(240, 3.7%, 15.9%)',
                 borderWidth: 1,
-                titleColor: '#e8eaed',
-                bodyColor: '#e8eaed'
+                titleColor: 'hsl(0, 0%, 98%)',
+                bodyColor: 'hsl(0, 0%, 98%)',
+                padding: 10,
+                cornerRadius: 6
             }
         },
         scales: {
-            x: {
-                grid: { color: gridColor },
-                ticks: { color: textColor, maxTicksLimit: 8 }
-            },
-            y: {
-                grid: { color: gridColor },
-                ticks: { color: textColor, stepSize: 1 },
-                min: 1,
-                max: 5
-            }
+            x: { grid: { color: gridColor, lineWidth: 0.5 }, ticks: { color: textColor, maxTicksLimit: 6, font: { family: 'Inter', size: 10 } }, border: { color: gridColor } },
+            y: { grid: { color: gridColor, lineWidth: 0.5 }, ticks: { color: textColor, stepSize: 1, font: { family: 'Inter', size: 10 } }, border: { color: gridColor }, min: 1, max: 5 }
         }
     };
 
@@ -126,47 +126,35 @@
         if (!canvas) return;
 
         const datasets = [];
-
         if (aiData.length > 0) {
             datasets.push({
                 label: 'AI',
                 data: aiData.map(d => ({ x: d.date, y: d[dim] })),
                 borderColor: amber,
-                backgroundColor: amberDim,
+                backgroundColor: amberFill,
                 fill: false,
-                tension: 0.3,
+                tension: 0.4,
                 pointRadius: 3,
                 borderDash: [6, 4],
                 borderWidth: 2
             });
         }
-
         if (tutorData.length > 0) {
             datasets.push({
                 label: 'Tutor',
                 data: tutorData.map(d => ({ x: d.date, y: d[dim] })),
                 borderColor: amber,
-                backgroundColor: amberDim,
                 fill: false,
-                tension: 0.3,
+                tension: 0.4,
                 pointRadius: 4,
                 pointStyle: 'rect',
                 borderDash: [],
-                borderWidth: 3
+                borderWidth: 2.5
             });
         }
 
-        // Collect all labels from both sources
-        const allDates = [...new Set([
-            ...aiData.map(d => d.date),
-            ...tutorData.map(d => d.date)
-        ])].sort();
-
-        new Chart(canvas, {
-            type: 'line',
-            data: { labels: allDates, datasets: datasets },
-            options: commonOptions
-        });
+        const allDates = [...new Set([...aiData.map(d => d.date), ...tutorData.map(d => d.date)])].sort();
+        new Chart(canvas, { type: 'line', data: { labels: allDates, datasets }, options: baseOptions });
     });
 })();
 </script>

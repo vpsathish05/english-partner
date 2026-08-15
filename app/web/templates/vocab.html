@@ -2,35 +2,29 @@
 {% block title %}English Partner — Vocabulary{% endblock %}
 
 {% block content %}
-<h2>Vocabulary</h2>
-<p style="font-size:0.85rem;color:var(--text-muted);margin-bottom:24px;">
-    Enterprise IT terms tracked via spaced repetition (days 1/3/7/21).
-    A term isn't learned until used with a real person.
-</p>
+<div class="page-header">
+    <h2>Vocabulary</h2>
+    <p>Enterprise IT terms tracked via spaced repetition (days 1/3/7/21). A term isn't learned until used with a real person.</p>
+</div>
 
-{# --- Stats --- #}
-<div class="grid">
-    <div class="stat">
+<div class="stats-grid">
+    <div class="stat-card">
         <div class="stat-label">Total Terms</div>
         <div class="stat-value blue">{{ stats.total }}</div>
     </div>
-    <div class="stat">
+    <div class="stat-card">
         <div class="stat-label">Used for Real</div>
         <div class="stat-value green">{{ stats.used_for_real }}</div>
         <div class="stat-detail">
-            {% if stats.total > 0 %}
-            {{ ((stats.used_for_real / stats.total) * 100) | round(0) | int }}% of total
-            {% else %}—{% endif %}
+            {% if stats.total > 0 %}{{ ((stats.used_for_real / stats.total) * 100) | round(0) | int }}% of total{% endif %}
         </div>
     </div>
-    <div class="stat">
+    <div class="stat-card">
         <div class="stat-label">Due for Review</div>
-        <div class="stat-value {% if stats.due_count > 10 %}amber{% else %}blue{% endif %}">
-            {{ stats.due_count }}
-        </div>
+        <div class="stat-value {% if stats.due_count > 10 %}amber{% else %}blue{% endif %}">{{ stats.due_count }}</div>
         <div class="stat-detail">need practice</div>
     </div>
-    <div class="stat">
+    <div class="stat-card">
         <div class="stat-label">Recognition Gap</div>
         <div class="stat-value {% if stats.total - stats.used_for_real > 15 %}red{% elif stats.total - stats.used_for_real > 5 %}amber{% else %}green{% endif %}">
             {{ stats.total - stats.used_for_real }}
@@ -40,39 +34,36 @@
 </div>
 
 {% if stats.total == 0 %}
-<div class="empty">
-    <p>No vocabulary terms added yet.</p>
-    <p>Terms will appear here once the vocabulary delivery feature is active (Phase 2C).</p>
+<div class="empty-state">
+    <div class="empty-icon">&#9733;</div>
+    <p><strong>No vocabulary terms added yet.</strong></p>
+    <p>Run <code>python scripts/seed_vocab.py</code> to seed 50 enterprise IT terms.</p>
 </div>
-{% else %}
+{% elif stats.terms_due %}
 
-{# --- Due for review table --- #}
-{% if stats.terms_due %}
 <div class="card">
-    <h3>Due for Review</h3>
+    <div class="card-header">
+        <div class="card-title">Due for Review</div>
+        <div class="card-description">These terms need another pass. Use /vocab in the bot to quiz yourself.</div>
+    </div>
     <table>
         <thead>
-            <tr>
-                <th>Term</th>
-                <th>Meaning</th>
-            </tr>
+            <tr><th>Term</th><th>Meaning</th></tr>
         </thead>
         <tbody>
             {% for term in stats.terms_due %}
             <tr>
-                <td style="font-weight:500;">{{ term.term }}</td>
-                <td style="color:var(--text-muted);">{{ term.meaning }}</td>
+                <td style="font-weight:500;white-space:nowrap;">{{ term.term }}</td>
+                <td style="color:hsl(var(--muted-foreground));">{{ term.meaning }}</td>
             </tr>
             {% endfor %}
         </tbody>
     </table>
     {% if stats.due_count > 20 %}
-    <p style="font-size:0.75rem;color:var(--text-muted);margin-top:8px;">
+    <p style="font-size:0.75rem;color:hsl(var(--muted-foreground));margin-top:12px;padding:0 16px;">
         Showing 20 of {{ stats.due_count }} due terms.
     </p>
     {% endif %}
 </div>
-{% endif %}
-
 {% endif %}
 {% endblock %}

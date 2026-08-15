@@ -2,77 +2,89 @@
 {% block title %}English Partner — Speech Metrics{% endblock %}
 
 {% block content %}
-<h2>Speech Metrics</h2>
-<p style="font-size:0.85rem;color:var(--text-muted);margin-bottom:24px;">
-    Deterministic measurements from voice notes. These are facts about the recording, not opinions.
-    <span class="badge badge-blue">Measured</span>
-</p>
+<div class="page-header">
+    <h2>Speech Metrics</h2>
+    <p>Deterministic measurements from voice notes. These are facts, not opinions. <span class="badge badge-blue">Measured</span></p>
+</div>
 
 {% if not metrics %}
-<div class="empty">
-    <p>No voice notes recorded in the last 90 days.</p>
+<div class="empty-state">
+    <div class="empty-icon">&#127908;</div>
+    <p><strong>No voice notes recorded in the last 90 days.</strong></p>
     <p>Send a voice note to the bot to see metrics here.</p>
 </div>
 {% else %}
 
-{# --- Summary stats from latest recording --- #}
+{# ─── Latest stats ─── #}
 {% set latest = metrics[-1] %}
-<div class="grid">
-    <div class="stat">
+<div class="stats-grid">
+    <div class="stat-card">
         <div class="stat-label">Latest WPM</div>
         <div class="stat-value blue">{{ latest.wpm | round(0) | int }}</div>
-        <div class="stat-detail">target: 130–160</div>
+        <div class="stat-detail">target: 130-160</div>
     </div>
-    <div class="stat">
-        <div class="stat-label">Latest Fillers/min</div>
+    <div class="stat-card">
+        <div class="stat-label">Fillers/min</div>
         <div class="stat-value {% if latest.fillers_per_min <= 3 %}green{% elif latest.fillers_per_min <= 6 %}amber{% else %}red{% endif %}">
             {{ latest.fillers_per_min }}
         </div>
-        <div class="stat-detail">natives: 2–4/min</div>
+        <div class="stat-detail">natives: 2-4/min</div>
     </div>
-    <div class="stat">
-        <div class="stat-label">Latest Stalls</div>
+    <div class="stat-card">
+        <div class="stat-label">Stalls (&gt;2s)</div>
         <div class="stat-value {% if latest.stalls <= 2 %}green{% elif latest.stalls <= 5 %}amber{% else %}red{% endif %}">
             {{ latest.stalls }}
         </div>
-        <div class="stat-detail">pauses &gt; 2000ms</div>
+        <div class="stat-detail">pauses over 2000ms</div>
     </div>
-    <div class="stat">
-        <div class="stat-label">Recordings (90d)</div>
+    <div class="stat-card">
+        <div class="stat-label">Recordings</div>
         <div class="stat-value blue">{{ metrics | length }}</div>
-        <div class="stat-detail">voice notes</div>
+        <div class="stat-detail">last 90 days</div>
     </div>
 </div>
 
-{# --- WPM Chart --- #}
+{# ─── WPM Chart ─── #}
 <div class="card">
-    <h3>Words Per Minute</h3>
-    <div class="chart-container">
-        <canvas id="wpmChart" aria-label="Words per minute trend over last 90 days. Target band 130-160 wpm."></canvas>
+    <div class="card-header">
+        <div class="card-title">Words Per Minute</div>
+        <div class="card-description">Target band: 130-160 wpm (green dashed lines)</div>
+    </div>
+    <div class="chart-wrapper">
+        <canvas id="wpmChart" aria-label="Words per minute trend over last 90 days."></canvas>
     </div>
 </div>
 
-{# --- Fillers Chart --- #}
+{# ─── Fillers Chart ─── #}
 <div class="card">
-    <h3>Fillers Per Minute</h3>
-    <div class="chart-container">
-        <canvas id="fillersChart" aria-label="Filler words per minute trend over last 90 days."></canvas>
+    <div class="card-header">
+        <div class="card-title">Fillers Per Minute</div>
+        <div class="card-description">Lower is better, but don't over-optimize — natives produce 2-4/min</div>
+    </div>
+    <div class="chart-wrapper">
+        <canvas id="fillersChart" aria-label="Filler words per minute trend."></canvas>
     </div>
 </div>
 
-{# --- Stalls & Unfinished Chart --- #}
+{# ─── Stalls & Unfinished ─── #}
 <div class="card">
-    <h3>Stalls &amp; Unfinished Sentences</h3>
-    <div class="chart-container">
-        <canvas id="stallsChart" aria-label="Stalls (pauses over 2 seconds) and unfinished sentences trend."></canvas>
+    <div class="card-header">
+        <div class="card-title">Stalls &amp; Unfinished Sentences</div>
+        <div class="card-description">Stalls = pauses over 2 seconds. Unfinished = trailing off mid-thought.</div>
+    </div>
+    <div class="chart-wrapper">
+        <canvas id="stallsChart" aria-label="Stalls and unfinished sentences trend."></canvas>
     </div>
 </div>
 
-{# --- Type-Token Ratio Chart --- #}
+{# ─── TTR Chart ─── #}
 <div class="card">
-    <h3>Vocabulary Range (Type-Token Ratio)</h3>
-    <div class="chart-container">
-        <canvas id="ttrChart" aria-label="Type-token ratio trend. Higher means more varied vocabulary."></canvas>
+    <div class="card-header">
+        <div class="card-title">Vocabulary Range (TTR)</div>
+        <div class="card-description">Type-token ratio. Higher = more varied vocabulary. Flat over months = vocabulary isn't transferring.</div>
+    </div>
+    <div class="chart-wrapper">
+        <canvas id="ttrChart" aria-label="Type-token ratio trend."></canvas>
     </div>
 </div>
 
@@ -86,152 +98,136 @@
     const data = {{ metrics | tojson }};
     const labels = data.map(d => d.date);
 
-    const blue = '#8ab4f8';
-    const blueDim = 'rgba(138, 180, 248, 0.1)';
-    const green = '#81c995';
-    const amber = '#fdd663';
-    const red = '#f28b82';
-    const gridColor = '#2d3038';
-    const textColor = '#9aa0a6';
+    const blue = 'hsl(217, 91%, 75%)';
+    const blueFill = 'hsla(217, 91%, 75%, 0.08)';
+    const green = 'hsl(142, 71%, 45%)';
+    const amber = 'hsl(47, 96%, 53%)';
+    const red = 'hsl(0, 84%, 60%)';
+    const gridColor = 'hsla(240, 3.7%, 15.9%, 0.8)';
+    const textColor = 'hsl(240, 5%, 64.9%)';
 
-    const commonOptions = {
+    const baseOptions = {
         responsive: true,
         maintainAspectRatio: false,
         interaction: { intersect: false, mode: 'index' },
         plugins: {
             legend: { display: false },
             tooltip: {
-                backgroundColor: '#1e2025',
-                borderColor: '#2d3038',
+                backgroundColor: 'hsl(240, 10%, 6%)',
+                borderColor: 'hsl(240, 3.7%, 15.9%)',
                 borderWidth: 1,
-                titleColor: '#e8eaed',
-                bodyColor: '#e8eaed'
+                titleColor: 'hsl(0, 0%, 98%)',
+                bodyColor: 'hsl(0, 0%, 98%)',
+                padding: 10,
+                cornerRadius: 6,
+                titleFont: { family: 'Inter', size: 12 },
+                bodyFont: { family: 'Inter', size: 11 }
             }
         },
         scales: {
             x: {
-                grid: { color: gridColor },
-                ticks: { color: textColor, maxTicksLimit: 10 }
+                grid: { color: gridColor, lineWidth: 0.5 },
+                ticks: { color: textColor, maxTicksLimit: 8, font: { family: 'Inter', size: 11 } },
+                border: { color: gridColor }
             },
             y: {
-                grid: { color: gridColor },
-                ticks: { color: textColor },
+                grid: { color: gridColor, lineWidth: 0.5 },
+                ticks: { color: textColor, font: { family: 'Inter', size: 11 } },
+                border: { color: gridColor },
                 beginAtZero: true
             }
         }
     };
 
-    // --- WPM Chart ---
     new Chart(document.getElementById('wpmChart'), {
         type: 'line',
         data: {
-            labels: labels,
-            datasets: [
-                {
-                    label: 'WPM',
-                    data: data.map(d => d.wpm),
-                    borderColor: blue,
-                    backgroundColor: blueDim,
-                    fill: true,
-                    tension: 0.3,
-                    pointRadius: 3
-                }
-            ]
+            labels,
+            datasets: [{
+                label: 'WPM',
+                data: data.map(d => d.wpm),
+                borderColor: blue,
+                backgroundColor: blueFill,
+                fill: true,
+                tension: 0.4,
+                pointRadius: 3,
+                pointBackgroundColor: blue,
+                borderWidth: 2
+            }]
         },
-        options: {
-            ...commonOptions,
-            plugins: {
-                ...commonOptions.plugins,
-                annotation: {
-                    annotations: {
-                        lower: { type: 'line', yMin: 130, yMax: 130, borderColor: green, borderDash: [4, 4], borderWidth: 1 },
-                        upper: { type: 'line', yMin: 160, yMax: 160, borderColor: green, borderDash: [4, 4], borderWidth: 1 }
-                    }
-                }
-            },
-            scales: {
-                ...commonOptions.scales,
-                y: { ...commonOptions.scales.y, suggestedMin: 80, suggestedMax: 200 }
-            }
-        }
+        options: { ...baseOptions, scales: { ...baseOptions.scales, y: { ...baseOptions.scales.y, suggestedMin: 80, suggestedMax: 200 } } }
     });
 
-    // --- Fillers Chart ---
     new Chart(document.getElementById('fillersChart'), {
         type: 'line',
         data: {
-            labels: labels,
+            labels,
             datasets: [{
                 label: 'Fillers/min',
                 data: data.map(d => d.fillers_per_min),
                 borderColor: amber,
-                backgroundColor: 'rgba(253, 214, 99, 0.1)',
+                backgroundColor: 'hsla(47, 96%, 53%, 0.08)',
                 fill: true,
-                tension: 0.3,
-                pointRadius: 3
+                tension: 0.4,
+                pointRadius: 3,
+                pointBackgroundColor: amber,
+                borderWidth: 2
             }]
         },
-        options: commonOptions
+        options: baseOptions
     });
 
-    // --- Stalls & Unfinished Chart ---
     new Chart(document.getElementById('stallsChart'), {
         type: 'line',
         data: {
-            labels: labels,
+            labels,
             datasets: [
                 {
                     label: 'Stalls (>2s)',
                     data: data.map(d => d.stalls),
                     borderColor: red,
-                    backgroundColor: 'rgba(242, 139, 130, 0.1)',
                     fill: false,
-                    tension: 0.3,
-                    pointRadius: 3
+                    tension: 0.4,
+                    pointRadius: 3,
+                    pointBackgroundColor: red,
+                    borderWidth: 2
                 },
                 {
                     label: 'Unfinished',
                     data: data.map(d => d.unfinished_sentences),
                     borderColor: amber,
-                    backgroundColor: 'rgba(253, 214, 99, 0.1)',
                     fill: false,
-                    tension: 0.3,
+                    tension: 0.4,
                     pointRadius: 3,
+                    pointBackgroundColor: amber,
+                    borderWidth: 2,
                     borderDash: [5, 5]
                 }
             ]
         },
         options: {
-            ...commonOptions,
-            plugins: {
-                ...commonOptions.plugins,
-                legend: { display: true, labels: { color: textColor } }
-            }
+            ...baseOptions,
+            plugins: { ...baseOptions.plugins, legend: { display: true, labels: { color: textColor, font: { family: 'Inter', size: 11 }, boxWidth: 16, padding: 16 } } }
         }
     });
 
-    // --- TTR Chart ---
     new Chart(document.getElementById('ttrChart'), {
         type: 'line',
         data: {
-            labels: labels,
+            labels,
             datasets: [{
                 label: 'TTR',
                 data: data.map(d => d.type_token_ratio),
                 borderColor: green,
-                backgroundColor: 'rgba(129, 201, 149, 0.1)',
+                backgroundColor: 'hsla(142, 71%, 45%, 0.08)',
                 fill: true,
-                tension: 0.3,
-                pointRadius: 3
+                tension: 0.4,
+                pointRadius: 3,
+                pointBackgroundColor: green,
+                borderWidth: 2
             }]
         },
-        options: {
-            ...commonOptions,
-            scales: {
-                ...commonOptions.scales,
-                y: { ...commonOptions.scales.y, suggestedMin: 0, suggestedMax: 1 }
-            }
-        }
+        options: { ...baseOptions, scales: { ...baseOptions.scales, y: { ...baseOptions.scales.y, suggestedMin: 0, suggestedMax: 1 } } }
     });
 })();
 </script>

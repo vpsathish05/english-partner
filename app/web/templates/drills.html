@@ -2,44 +2,44 @@
 {% block title %}English Partner — Drills{% endblock %}
 
 {% block content %}
-<h2>Drills</h2>
-<p style="font-size:0.85rem;color:var(--text-muted);margin-bottom:24px;">
-    Multi-turn adversarial role-play against a Client persona.
-    Four deliberate traps timed off turn index. The drill should feel uncomfortable.
-</p>
+<div class="page-header">
+    <h2>Drills</h2>
+    <p>Multi-turn adversarial role-play. Four traps timed by turn index. If it felt comfortable, the persona was too soft.</p>
+</div>
 
 {% if not drills %}
-<div class="empty">
-    <p>No completed drills yet.</p>
-    <p>Send /drill to the bot to start one. It will target your weakest rubric dimension.</p>
+<div class="empty-state">
+    <div class="empty-icon">&#9876;</div>
+    <p><strong>No completed drills yet.</strong></p>
+    <p>Send /drill to the bot to start one. It targets your weakest rubric dimension.</p>
 </div>
 {% else %}
 
-{# --- Summary stats --- #}
-<div class="grid">
-    <div class="stat">
+<div class="stats-grid">
+    <div class="stat-card">
         <div class="stat-label">Total Drills</div>
         <div class="stat-value blue">{{ drills | length }}</div>
     </div>
-    <div class="stat">
-        <div class="stat-label">Total Traps Sprung</div>
+    <div class="stat-card">
+        <div class="stat-label">Traps Sprung</div>
         <div class="stat-value amber">{{ drills | sum(attribute='traps_count') }}</div>
         <div class="stat-detail">of {{ drills | length * 4 }} possible</div>
     </div>
-    <div class="stat">
+    <div class="stat-card">
         <div class="stat-label">Avg Turns</div>
         <div class="stat-value blue">{{ (drills | sum(attribute='turns') / drills | length) | round(0) | int }}</div>
     </div>
 </div>
 
-{# --- Drill history table --- #}
 <div class="card">
-    <h3>Drill History</h3>
+    <div class="card-header">
+        <div class="card-title">Drill History</div>
+    </div>
     <table>
         <thead>
             <tr>
                 <th>Date</th>
-                <th>Target Dim</th>
+                <th>Target</th>
                 <th>Turns</th>
                 <th>Traps</th>
                 <th>Verdict</th>
@@ -48,7 +48,7 @@
         <tbody>
             {% for drill in drills %}
             <tr>
-                <td>{{ drill.date }}</td>
+                <td style="font-variant-numeric:tabular-nums;">{{ drill.date }}</td>
                 <td>
                     {% if drill.weak_dim_targeted %}
                     <span style="text-transform:capitalize;">{{ drill.weak_dim_targeted }}</span>
@@ -60,8 +60,8 @@
                         {{ drill.traps_count }}/4
                     </span>
                 </td>
-                <td style="max-width:400px;font-size:0.8rem;color:var(--text-muted);">
-                    {{ drill.verdict[:150] }}{% if drill.verdict | length > 150 %}...{% endif %}
+                <td style="max-width:360px;font-size:0.75rem;color:hsl(var(--muted-foreground));">
+                    {{ drill.verdict[:140] }}{% if drill.verdict | length > 140 %}...{% endif %}
                 </td>
             </tr>
             {% endfor %}
@@ -69,15 +69,17 @@
     </table>
 </div>
 
-{# --- Traps detail for latest drill --- #}
+{# ─── Latest drill traps detail ─── #}
 {% set latest = drills[0] %}
 {% if latest.traps_sprung %}
 <div class="card">
-    <h3>Latest Drill — Traps Detail</h3>
+    <div class="card-header">
+        <div class="card-title">Latest Drill — Traps</div>
+    </div>
     {% for trap_name, trap_result in latest.traps_sprung.items() %}
-    <div style="padding:8px 0;border-bottom:1px solid var(--border);">
-        <span style="font-weight:500;text-transform:capitalize;">{{ trap_name | replace('_', ' ') }}</span>
-        <p style="font-size:0.8rem;color:var(--text-muted);margin-top:4px;">{{ trap_result }}</p>
+    <div style="padding:10px 0;border-bottom:1px solid hsl(var(--border) / 0.5);">
+        <span style="font-weight:500;font-size:0.8125rem;text-transform:capitalize;">{{ trap_name | replace('_', ' ') }}</span>
+        <p style="font-size:0.75rem;color:hsl(var(--muted-foreground));margin-top:4px;">{{ trap_result }}</p>
     </div>
     {% endfor %}
 </div>
